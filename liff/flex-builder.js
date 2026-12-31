@@ -20,7 +20,7 @@ function safeHttps(value, what) {
   return value;
 }
 
-function buildFlexMessage({ imageUrl, width, height, objects, altText }) {
+function buildFlexMessage({ imageUrl, width, height, objects, altText, shareUrl }) {
   safeHttps(imageUrl, "圖片網址");
   check([width, height].every(n => Number.isSafeInteger(n) && n > 0), "圖片尺寸異常");
   check(Array.isArray(objects) && objects.length >= 1 && objects.length <= 12,
@@ -56,12 +56,19 @@ function buildFlexMessage({ imageUrl, width, height, objects, altText }) {
              backgroundColor: "#00000000", contents: [{ type: "filler" }],
              action: { type: "uri", label: "QR " + (c.id + 1), uri: c.payload } };
   });
-  return { type: "flex", altText: altText || "QRLink DM（點圖上的 QR 開連結）",
-           contents: { type: "bubble", size: "mega", direction: "ltr",
+  const bubble = { type: "bubble", size: "mega", direction: "ltr",
              body: { type: "box", layout: "vertical", paddingAll: "0px",
                contents: [{ type: "image", url: imageUrl, size: "full",
                             aspectMode: "cover",
-                            aspectRatio: width + ":" + height }, ...boxes] } } };
+                            aspectRatio: width + ":" + height }, ...boxes] } };
+  if (shareUrl) {  // Flex 訊息無法原生轉傳，附按鈕回 LIFF 重新分享
+    safeHttps(shareUrl, "分享網址");
+    bubble.footer = { type: "box", layout: "vertical", paddingAll: "8px",
+      contents: [{ type: "button", style: "link", height: "sm",
+        action: { type: "uri", label: "轉傳這張 DM", uri: shareUrl } }] };
+  }
+  return { type: "flex", altText: altText || "QRLink DM（點圖上的 QR 開連結）",
+           contents: bubble };
 }
 
 /* 以假 SDK 或真 LIFF SDK 分享；回傳狀態字串，不吞錯誤。 */

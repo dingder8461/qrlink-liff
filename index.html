@@ -36,6 +36,9 @@ async function initLiff() {
     (liffReady ? "可用" : "不可用（請確認 LIFF 設定已開啟）");
 }
 initLiff().catch(e => { $("status").textContent += "\nLIFF 初始化失敗：" + e.message; });
+// 轉傳入口：?img= 帶入圖片網址自動辨識，接收者按分享即可轉傳
+const preset = new URLSearchParams(location.search).get("img");
+if (preset) { $("imageUrl").value = preset; $("load").click(); }
 
 async function decodeAll(img) {
   // BarcodeDetector 優先（多碼原生），jsQR 遮罩迴圈備援（最多 12 碼）
@@ -92,7 +95,9 @@ $("load").addEventListener("click", async () => {
   }
   try {
     message = buildFlexMessage({ imageUrl: url, width: img.naturalWidth,
-                                 height: img.naturalHeight, objects });
+                                 height: img.naturalHeight, objects,
+                                 shareUrl: "https://liff.line.me/" + LIFF_ID +
+                                   "?img=" + encodeURIComponent(url) });
     $("status").textContent = `辨識 ${objects.length} 碼，Flex 熱區已產生並通過唯一命中檢查：\n` +
       objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
       "\n請人工核對碼數與網址後再分享。";
