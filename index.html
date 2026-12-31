@@ -16,18 +16,21 @@ button{font-size:17px;padding:10px 18px;margin:6px 4px}input{width:100%;font-siz
 <button id="load">載入並辨識</button>
 <p>或先選手機裡的 DM 圖片測試辨識（分享仍需公開圖片網址）：<br>
 <input type="file" id="file" accept="image/*"></p>
+<p id="uploadHelp" style="display:none">
+<a href="https://github.com/dingder8461/qrlink-liff/upload/main" target="_blank">開啟 GitHub 上傳頁</a>
+<button id="waitLive">我已上傳，等待上線</button></p>
 <div id="wrap"></div>
 <button id="share" disabled>分享到 LINE（shareTargetPicker）</button>
 <pre id="status">尚未載入。</pre>
 <p style="color:#888;font-size:13px">QRLink LIFF 頁面版本 <span id="ver"></span></p>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="prototype/qrlink-core.js?v=8"></script>
-<script src="liff/flex-builder.js?v=8"></script>
+<script src="prototype/qrlink-core.js?v=9"></script>
+<script src="liff/flex-builder.js?v=9"></script>
 <script>
 "use strict";
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2026-12-31.8";
+const PAGE_VERSION = "2026-12-31.9";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -65,24 +68,60 @@ async function decodeAll(img) {
       });
     } catch (e) { /* 落入 jsQR */ }
   }
+  // jsQR 分區+反相（第十一輪）：整圖+2x2 分區（20% 重疊），
+  // 深色區手動反相後 dontInvert（onlyInvert 在此版 jsQR 會崩潰），位置去重。
   const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
   const W = Math.round(img.naturalWidth * scale), H = Math.round(img.naturalHeight * scale);
   const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, W, H);
+  const src = ctx.getImageData(0, 0, W, H).data;
   const found = [];
-  for (let i = 0; i < 12; i++) {
-    const code = jsQR(ctx.getImageData(0, 0, W, H).data, W, H);
-    if (!code) break;
-    const c = code.location;
-    const xs = [c.topLeftCorner, c.topRightCorner, c.bottomRightCorner, c.bottomLeftCorner]
-      .map(p => p.x), ys = [c.topLeftCorner, c.topRightCorner,
-      c.bottomRightCorner, c.bottomLeftCorner].map(p => p.y);
-    const l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys);
-    found.push({ payload: code.data, polygon:
-      [[l/W, t/H], [r/W, t/H], [r/W, b/H], [l/W, b/H]] });
-    ctx.fillStyle = "white";
-    ctx.fillRect(l - 4, t - 4, r - l + 8, b - t + 8);
+  const scan = (rx, ry, rw, rh, invert) => {
+    const data = new Uint8ClampedArray(rw * rh * 4);
+    for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+      const si = 4 * ((ry + y) * W + (rx + x)), di = 4 * (y * rw + x);
+      if (invert) {
+        data[di] = 255 - src[si]; data[di+1] = 255 - src[si+1]; data[di+2] = 255 - src[si+2];
+      } else data.set(src.subarray(si, si + 3), di);
+      data[di + 3] = 255;
+    }
+    for (let i = 0; i < 12; i++) {
+      let code = null;
+      try { code = jsQR(data, rw, rh, { inversionAttempts: "dontInvert" }); }
+      catch (e) { break; }
+      if (!code) break;
+      const c = code.location;
+      const xs = [c.topLeftCorner, c.topRightCorner, c.bottomRightCorner, c.bottomLeftCorner].map(p => p.x);
+      const ys = [c.topLeftCorner, c.topRightCorner, c.bottomRightCorner, c.bottomLeftCorner].map(p => p.y);
+      const l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys);
+      const cx = rx + (l + r) / 2, cy = ry + (t + b) / 2;
+      if (!found.some(f => f.payload === code.data &&
+          Math.hypot(f.cx - cx, f.cy - cy) < 0.5 * Math.min(r - l, b - t)))
+        found.push({ payload: code.data, cx, cy, polygon:
+          [[(rx+l)/W, (ry+t)/H], [(rx+r)/W, (ry+t)/H],
+           [(rx+r)/W, (ry+b)/H], [(rx+l)/W, (ry+b)/H]] });
+      for (let y = Math.max(0, Math.floor(t) - 4); y < Math.min(rh, b + 4); y++)
+        for (let x = Math.max(0, Math.floor(l) - 4); x < Math.min(rw, r + 4); x++) {
+          const j = 4 * (y * rw + x); data[j] = data[j+1] = data[j+2] = 255;
+        }
+    }
+  };
+  const regions = [[0, 0, W, H]];
+  const hw = Math.ceil(W * 0.6), hh = Math.ceil(H * 0.6);
+  for (const ry of [0, H - hh]) for (const rx of [0, W - hw]) regions.push([rx, ry, hw, hh]);
+  for (const [rx, ry, rw, rh] of regions) {
+    let dark = 0, total = 0;
+    for (let y = ry; y < ry + rh; y += 8) for (let x = rx; x < rx + rw; x += 8) {
+      const i = 4 * (y * W + x);
+      if (src[i] + src[i+1] + src[i+2] < 360) dark++;
+      total++;
+    }
+    const frac = dark / total;
+    for (const invert of frac > 0.6 ? [true] : frac < 0.35 ? [false] : [false, true]) {
+      scan(rx, ry, rw, rh, invert);
+      if (found.length >= 12) return found;
+    }
   }
   return found;
 }
@@ -130,7 +169,26 @@ $("file").addEventListener("change", async () => {
   $("wrap").innerHTML = ""; $("wrap").appendChild(img);
   $("status").textContent = `本機辨識 ${objects.length} 碼：\n` +
     objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
-    "\n分享需要公開圖片網址：把這張圖上傳到 qrlink-liff 倉庫後，貼網址再辨識分享。";
+    "\n分享需要公開圖片網址。點下方連結上傳到 qrlink-liff 倉庫，" +
+    "上傳後按「等待上線」會自動接續辨識分享。";
+  $("uploadHelp").style.display = "block";
+  $("imageUrl").value = "https://dingder8461.github.io/qrlink-liff/" +
+    encodeURIComponent(f.name);
+});
+
+$("waitLive").addEventListener("click", async () => {
+  const url = $("imageUrl").value.trim();
+  $("status").textContent = "等待圖片上線（GitHub Pages 約 1 分鐘）…";
+  for (let i = 0; i < 40; i++) {
+    const ok = await new Promise(res => {
+      const im = new Image(); im.crossOrigin = "anonymous";
+      im.onload = () => res(true); im.onerror = () => res(false);
+      im.src = url + "?t=" + Date.now();
+    });
+    if (ok) { autoShare = true; $("load").click(); return; }
+    await new Promise(r => setTimeout(r, 3000));
+  }
+  $("status").textContent = "等待逾時：請確認檔名與上傳是否成功。";
 });
 
 $("share").addEventListener("click", async () => {
