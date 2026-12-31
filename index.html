@@ -101,7 +101,7 @@ $("load").addEventListener("click", async () => {
     message = buildFlexMessage({ imageUrl: url, width: img.naturalWidth,
                                  height: img.naturalHeight, objects,
                                  shareUrl: "https://liff.line.me/" + LIFF_ID +
-                                   "?img=" + encodeURIComponent(url) });
+                                   "?v=" + PAGE_VERSION + "&img=" + encodeURIComponent(url) });
     $("status").textContent = `辨識 ${objects.length} 碼，Flex 熱區已產生並通過唯一命中檢查：\n` +
       objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
       "\n請人工核對碼數與網址後再分享。";
