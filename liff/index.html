@@ -27,7 +27,7 @@ button{font-size:17px;padding:10px 18px;margin:6px 4px}input{width:100%;font-siz
 <script>
 "use strict";
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2026-12-31.6";
+const PAGE_VERSION = "2026-12-31.7";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -121,7 +121,10 @@ $("file").addEventListener("change", async () => {
   const img = new Image(); img.src = URL.createObjectURL(f);
   try { await img.decode(); } catch (e) {
     $("status").textContent = "圖片讀取失敗：" + e.message; return; }
-  const objects = await decodeAll(img);
+  $("status").textContent = "辨識中…";
+  let objects;
+  try { objects = await decodeAll(img); }
+  catch (e) { $("status").textContent = "辨識失敗：" + e.message; return; }
   $("wrap").innerHTML = ""; $("wrap").appendChild(img);
   $("status").textContent = `本機辨識 ${objects.length} 碼：\n` +
     objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
