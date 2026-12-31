@@ -14,18 +14,20 @@ button{font-size:17px;padding:10px 18px;margin:6px 4px}input{width:100%;font-siz
 <label>DM 圖片公開 HTTPS 網址（Flex 圖片必須可公開讀取、不可變版本化網址）</label>
 <input id="imageUrl" placeholder="https://example.org/dm-v1.png">
 <button id="load">載入並辨識</button>
+<p>或先選手機裡的 DM 圖片測試辨識（分享仍需公開圖片網址）：<br>
+<input type="file" id="file" accept="image/*"></p>
 <div id="wrap"></div>
 <button id="share" disabled>分享到 LINE（shareTargetPicker）</button>
 <pre id="status">尚未載入。</pre>
 <p style="color:#888;font-size:13px">QRLink LIFF 頁面版本 <span id="ver"></span></p>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="prototype/qrlink-core.js?v=5"></script>
-<script src="liff/flex-builder.js?v=5"></script>
+<script src="prototype/qrlink-core.js?v=6"></script>
+<script src="liff/flex-builder.js?v=6"></script>
 <script>
 "use strict";
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2026-12-31.5";
+const PAGE_VERSION = "2026-12-31.6";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -112,6 +114,18 @@ $("load").addEventListener("click", async () => {
       $("share").click();
     }
   } catch (e) { $("status").textContent = "產生 Flex 失敗：" + e.message; }
+});
+
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0]; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f);
+  try { await img.decode(); } catch (e) {
+    $("status").textContent = "圖片讀取失敗：" + e.message; return; }
+  const objects = await decodeAll(img);
+  $("wrap").innerHTML = ""; $("wrap").appendChild(img);
+  $("status").textContent = `本機辨識 ${objects.length} 碼：\n` +
+    objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
+    "\n分享需要公開圖片網址：把這張圖上傳到 qrlink-liff 倉庫後，貼網址再辨識分享。";
 });
 
 $("share").addEventListener("click", async () => {
