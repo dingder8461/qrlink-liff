@@ -25,7 +25,7 @@ button{font-size:17px;padding:10px 18px;margin:6px 4px}input{width:100%;font-siz
 <script>
 "use strict";
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2026-12-31.4";
+const PAGE_VERSION = "2026-12-31.5";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -37,6 +37,10 @@ async function initLiff() {
   $("ver").textContent = PAGE_VERSION;
   $("status").textContent += "\nLIFF 初始化完成，shareTargetPicker：" +
     (liffReady ? "可用" : "不可用（請確認 LIFF 設定已開啟）");
+  if (message && liffReady) {  // 辨識先完成時，初始化後補開分享
+    $("share").disabled = false;
+    if (autoShare) { autoShare = false; $("share").click(); }
+  }
 }
 initLiff().catch(e => { $("status").textContent += "\nLIFF 初始化失敗：" + e.message; });
 
