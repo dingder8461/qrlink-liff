@@ -27,7 +27,7 @@ button{font-size:17px;padding:10px 18px;margin:6px 4px}input{width:100%;font-siz
 <script>
 "use strict";
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2026-12-31.7";
+const PAGE_VERSION = "2026-12-31.8";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -50,7 +50,9 @@ async function decodeAll(img) {
   // BarcodeDetector 優先（多碼原生），jsQR 遮罩迴圈備援（最多 12 碼）
   if ("BarcodeDetector" in window) {
     try {
-      const codes = await new BarcodeDetector({ formats: ["qr_code"] }).detect(img);
+      const codes = await Promise.race([
+        new BarcodeDetector({ formats: ["qr_code"] }).detect(img),
+        new Promise((_, rej) => setTimeout(() => rej(Error("timeout")), 8000))]);
       if (codes.length) return codes.map(c => {
         const xs = c.cornerPoints.map(p => p.x), ys = c.cornerPoints.map(p => p.y);
         const l = Math.min(...xs), r = Math.max(...xs),
