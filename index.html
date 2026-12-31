@@ -10,12 +10,26 @@ input[type=text]{width:100%;font-size:16px;padding:10px;box-sizing:border-box}
 .step b{font-size:19px}.quick button{font-size:16px;padding:8px 14px}
 #wrap{position:relative;max-width:520px}#wrap img{width:100%;display:block}
 .hot{position:absolute;border:2px solid #06c755;background:rgba(6,199,85,.15);box-sizing:border-box}
+#makeWrap{position:relative;max-width:520px}#makeWrap img{width:100%;display:block}
+.qrbox{position:absolute;background:#fff;padding:1.5%;box-sizing:border-box;touch-action:none;cursor:move;border:2px dashed #06c755}
+.qrbox canvas{width:100%;display:block}.qrbox .lab{text-align:center;font-weight:bold;color:#111;line-height:1.2}
+.qrrow{border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0}
 #status{white-space:pre-wrap;background:#f4f4f4;padding:10px;font-size:16px}
 .small{color:#666;font-size:14px}</style></head>
 <body>
 <h2>QRLink：把 DM 變成可點的 LINE 訊息</h2>
 <p>接收者免裝 App，直接點圖上的 QR Code 開連結。<br>
 <span class="small">這是替代路線：發送者要先用這頁分享，不是原方式傳普通圖片。</span></p>
+
+<div class="step"><b>製作 DM：照片沒有 QR 時</b>
+<p class="small">選一張照片，輸入連結，把 QR Code 合成進圖片輸出 JPG，
+之後照下面步驟上傳分享，就變成可點的 DM。QR 可拖曳移位置。</p>
+<p>選照片：<input type="file" id="makeFile" accept="image/*"></p>
+<div id="makeWrap"></div>
+<div id="qrList"></div>
+<button id="addQr">＋ 再加一個 QR（最多 4 個）</button>
+<button id="makeDm" class="big">合成 JPG 並自我驗證</button>
+<p id="makeOut"></p></div>
 
 <div class="step"><b>第 1 步：選 DM</b>
 <p class="quick">快速選單：
@@ -40,17 +54,18 @@ input[type=text]{width:100%;font-size:16px;padding:10px;box-sizing:border-box}
 <p class="small">文案範例：「點圖上的 QR Code 就能開連結，不用掃描喔」＋跨平台連結，
 可貼到 Messenger 或其他地方。</p></div>
 
-<p class="small">隱私：本頁只匿名計數使用次數（開啟、辨識、分享），不記錄你是誰、
+<p class="small">隱私：本頁只匿名計數使用次數（開啟、辨識、分享、製作 DM），不記錄你是誰、
 不記錄圖片與網址內容。<label><input type="checkbox" id="countOpt" checked> 允許匿名計數</label></p>
 <p class="small">QRLink LIFF 頁面版本 <span id="ver"></span></p>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="prototype/qrlink-core.js?v=10"></script>
-<script src="liff/flex-builder.js?v=10"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script src="prototype/qrlink-core.js?v=2027-01-01.1"></script>
+<script src="liff/flex-builder.js?v=2027-01-01.1"></script>
 <script>
 "use strict";
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2026-12-31.10";
+const PAGE_VERSION = "2027-01-01.1";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -271,6 +286,146 @@ $("share").addEventListener("click", async () => {
     $("status").textContent += "\n分享結果：" + status;
   } catch (e) { $("status").textContent += "\n分享失敗：" + e.message; }
 });
+
+// ---- 第十三輪：DM 製作（照片+QR 合成 JPG）----
+let makeImg = null;
+const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
+const PRESETS = { "右下": [0.68, 0.68], "左下": [0.04, 0.68], "右上": [0.68, 0.04],
+                  "左上": [0.04, 0.04], "中央": [0.36, 0.36] };
+function qrMatrix(text) {
+  if (typeof qrcode === "undefined")
+    throw Error("QR 產生函式庫載入失敗，請確認網路後重新整理頁面。");
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  return q;
+}
+function drawQrCanvas(canvas, text, px) {
+  const q = qrMatrix(text), n = q.getModuleCount();
+  canvas.width = canvas.height = px;
+  const c = canvas.getContext("2d"), m = px / n;
+  c.fillStyle = "#fff"; c.fillRect(0, 0, px, px); c.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let col = 0; col < n; col++)
+    if (q.isDark(r, col)) c.fillRect(Math.floor(col*m), Math.floor(r*m),
+                                      Math.ceil(m), Math.ceil(m));
+}
+function renderQrList() {
+  const box = $("qrList"); box.innerHTML = "";
+  qrEntries.forEach((e, i) => {
+    const d = document.createElement("div"); d.className = "qrrow";
+    d.innerHTML = `<b>QR ${i+1}</b>
+      <input type="text" placeholder="連結網址 https://…" value="">
+      <input type="text" placeholder="QR 下方文字（可空白，如：報名）" value="">
+      位置 <select>${Object.keys(PRESETS).map(k=>`<option>${k}</option>`).join("")}</select>
+      大小 <input type="range" min="12" max="45" value="${Math.round(e.size*100)}">
+      ${qrEntries.length>1?'<button>移除</button>':""}`;
+    const [urlIn, labIn] = d.querySelectorAll("input[type=text]");
+    urlIn.value = e.url; labIn.value = e.label;
+    urlIn.addEventListener("input", () => { e.url = urlIn.value.trim(); renderMakePreview(); });
+    labIn.addEventListener("input", () => { e.label = labIn.value.trim(); renderMakePreview(); });
+    d.querySelector("select").addEventListener("change", ev => {
+      [e.x, e.y] = PRESETS[ev.target.value]; renderMakePreview(); });
+    d.querySelector("input[type=range]").addEventListener("input", ev => {
+      e.size = ev.target.value / 100; renderMakePreview(); });
+    const rm = d.querySelector("button");
+    if (rm) rm.addEventListener("click", () => { qrEntries.splice(i,1); renderQrList(); renderMakePreview(); });
+    box.appendChild(d);
+  });
+}
+function renderMakePreview() {
+  const wrap = $("makeWrap");
+  wrap.querySelectorAll(".qrbox").forEach(n => n.remove());
+  if (!makeImg) return;
+  for (const e of qrEntries) {
+    if (!e.url) continue;
+    const d = document.createElement("div"); d.className = "qrbox";
+    d.style.cssText = `left:${e.x*100}%;top:${e.y*100}%;width:${e.size*100}%`;
+    const cv = document.createElement("canvas");
+    try { drawQrCanvas(cv, e.url, 300); } catch (err) { continue; }
+    d.appendChild(cv);
+    if (e.label) { const l = document.createElement("div"); l.className = "lab";
+      l.textContent = e.label; d.appendChild(l); }
+    d.addEventListener("pointerdown", ev => {
+      ev.preventDefault(); d.setPointerCapture(ev.pointerId);
+      const rect = wrap.getBoundingClientRect(), sx = ev.clientX, sy = ev.clientY,
+            ox = e.x, oy = e.y;
+      const move = mv => { e.x = Math.min(1-e.size, Math.max(0, ox+(mv.clientX-sx)/rect.width));
+                           e.y = Math.min(0.95, Math.max(0, oy+(mv.clientY-sy)/rect.height));
+                           d.style.left = e.x*100+"%"; d.style.top = e.y*100+"%"; };
+      const up = () => { d.removeEventListener("pointermove", move);
+                         d.removeEventListener("pointerup", up); };
+      d.addEventListener("pointermove", move); d.addEventListener("pointerup", up);
+    });
+    wrap.appendChild(d);
+  }
+}
+$("makeFile").addEventListener("change", async () => {
+  const f = $("makeFile").files[0]; if (!f) return;
+  makeImg = new Image(); makeImg.src = URL.createObjectURL(f);
+  try { await makeImg.decode(); } catch (e) {
+    $("status").textContent = "照片讀取失敗：" + e.message; return; }
+  $("makeWrap").innerHTML = ""; $("makeWrap").appendChild(makeImg);
+  renderMakePreview();
+  $("status").textContent = "照片已載入，輸入連結後 QR 會出現在圖上，可拖曳位置。";
+});
+$("addQr").addEventListener("click", () => {
+  if (qrEntries.length >= 4) { $("status").textContent = "最多 4 個 QR。"; return; }
+  qrEntries.push({ url: "", label: "", x: 0.04, y: 0.04, size: 0.28 });
+  renderQrList();
+});
+renderQrList();
+$("makeDm").addEventListener("click", async () => {
+  const entries = qrEntries.filter(e => e.url);
+  if (!makeImg) { $("status").textContent = "請先選一張照片。"; return; }
+  if (!entries.length) { $("status").textContent = "請至少輸入一個連結。"; return; }
+  for (const e of entries)
+    if (!/^https?:\/\//.test(e.url)) {
+      $("status").textContent = "連結要以 https:// 開頭：" + e.url; return; }
+  const scale = Math.min(1, 2048 / Math.max(makeImg.naturalWidth, makeImg.naturalHeight));
+  const W = Math.round(makeImg.naturalWidth*scale), H = Math.round(makeImg.naturalHeight*scale);
+  const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
+  const c = canvas.getContext("2d"); c.drawImage(makeImg, 0, 0, W, H);
+  try {
+    for (const e of entries) {
+      const plate = e.size * W, quiet = plate * 0.08;
+      const labelH = e.label ? plate * 0.2 : 0;
+      const x = e.x * W, y = Math.min(e.y * H, H - plate - labelH);
+      c.fillStyle = "#fff"; c.fillRect(x, y, plate, plate + labelH);
+      const q = qrMatrix(e.url), n = q.getModuleCount(), m = (plate - 2*quiet) / n;
+      c.fillStyle = "#000";
+      for (let r = 0; r < n; r++) for (let col = 0; col < n; col++)
+        if (q.isDark(r, col))
+          c.fillRect(Math.floor(x+quiet+col*m), Math.floor(y+quiet+r*m),
+                     Math.ceil(m), Math.ceil(m));
+      if (e.label) { c.fillStyle = "#111"; c.textAlign = "center";
+        c.font = `bold ${Math.round(plate*0.12)}px system-ui, sans-serif`;
+        c.fillText(e.label, x + plate/2, y + plate + labelH*0.72); }
+    }
+  } catch (err) { $("status").textContent = "合成失敗：" + err.message; return; }
+  const blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.92));
+  const name = "qrlink-dm-" + Date.now() + ".jpg";
+  const objUrl = URL.createObjectURL(blob);
+  $("makeOut").innerHTML = "";
+  const a = document.createElement("a");
+  a.href = objUrl; a.download = name; a.textContent = "下載合成 JPG（" + name + "）";
+  $("makeOut").appendChild(a);
+  $("makeOut").appendChild(document.createTextNode(
+    "；LINE 內若無法下載，長按下方預覽圖存圖。"));
+  const prev = new Image(); prev.src = objUrl; prev.style.width = "100%";
+  $("makeOut").appendChild(prev);
+  // 自我驗證：合成圖重新辨識，確認每個 QR 解得回來
+  await prev.decode();
+  const found = await decodeAll(prev);
+  const okUrls = entries.filter(e => found.some(f => f.payload === e.url));
+  countEvent("make-dm");
+  $("status").textContent =
+    `合成完成，自我驗證：${okUrls.length}/${entries.length} 個 QR 可辨識。` +
+    (okUrls.length < entries.length
+      ? "\n⚠ 有 QR 解不出來，請放大 QR 或縮短連結後再合成。" : "") +
+    "\n下一步：下載 JPG，上傳到 qrlink-liff 倉庫（檔名保持 " + name +
+    "），回第 1 步按「等待上線」即可分享。";
+  $("imageUrl").value = "https://dingder8461.github.io/qrlink-liff/" + name;
+  $("uploadHelp").style.display = "block";
+});
+
 // 轉傳入口：?img= 帶入圖片網址自動辨識，接收者按分享即可轉傳
 const preset = new URLSearchParams(location.search).get("img");
 if (preset) { autoShare = true; $("imageUrl").value = preset; $("load").click(); }
