@@ -26,7 +26,7 @@ button{font-size:17px;padding:10px 18px;margin:6px 4px}input{width:100%;font-siz
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
-let message = null, liffReady = false;
+let message = null, liffReady = false, autoShare = false;
 
 async function initLiff() {
   if (!LIFF_ID) { $("status").textContent += "\nLIFF_ID 未設定：僅預覽，不可分享。"; return; }
@@ -99,6 +99,11 @@ $("load").addEventListener("click", async () => {
       objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
       "\n請人工核對碼數與網址後再分享。";
     $("share").disabled = !liffReady;
+    if (autoShare && liffReady) {  // 轉傳入口：辨識完直接開分享選單
+      autoShare = false;
+      $("status").textContent += "\n開啟分享選單…";
+      $("share").click();
+    }
   } catch (e) { $("status").textContent = "產生 Flex 失敗：" + e.message; }
 });
 
@@ -110,5 +115,5 @@ $("share").addEventListener("click", async () => {
 });
 // 轉傳入口：?img= 帶入圖片網址自動辨識，接收者按分享即可轉傳
 const preset = new URLSearchParams(location.search).get("img");
-if (preset) { $("imageUrl").value = preset; $("load").click(); }
+if (preset) { autoShare = true; $("imageUrl").value = preset; $("load").click(); }
 </script></body></html>
