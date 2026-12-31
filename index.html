@@ -1,39 +1,109 @@
 <!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>QRLink LIFF 分享（M2 替代路線）</title>
-<style>body{font-family:system-ui,sans-serif;margin:16px;line-height:1.6}
-button{font-size:17px;padding:10px 18px;margin:6px 4px}input{width:100%;font-size:15px;padding:8px}
+<title>QRLink：把 DM 變成可點的 LINE 訊息</title>
+<style>body{font-family:system-ui,sans-serif;margin:16px;line-height:1.6;font-size:17px}
+h2{font-size:22px}button{font-size:18px;padding:12px 20px;margin:6px 4px;border-radius:10px}
+.big{background:#06c755;color:#fff;border:0;font-weight:bold}
+input[type=text]{width:100%;font-size:16px;padding:10px;box-sizing:border-box}
+.step{background:#f7f7f7;border-radius:12px;padding:12px 16px;margin:12px 0}
+.step b{font-size:19px}.quick button{font-size:16px;padding:8px 14px}
 #wrap{position:relative;max-width:520px}#wrap img{width:100%;display:block}
 .hot{position:absolute;border:2px solid #06c755;background:rgba(6,199,85,.15);box-sizing:border-box}
-#status{white-space:pre-wrap;background:#f4f4f4;padding:10px}</style></head>
+#status{white-space:pre-wrap;background:#f4f4f4;padding:10px;font-size:16px}
+.small{color:#666;font-size:14px}</style></head>
 <body>
 <h2>QRLink：把 DM 變成可點的 LINE 訊息</h2>
-<p>替代路線說明：接收者免裝 App、點圖上的 QR 開連結；但發送者需先開此頁分享，
-不是原方式傳普通圖片。最終目標（普通 JPG/PNG 直接點）仍需宿主/OEM 入口。</p>
-<label>DM 圖片公開 HTTPS 網址（Flex 圖片必須可公開讀取、不可變版本化網址）</label>
-<input id="imageUrl" placeholder="https://example.org/dm-v1.png">
+<p>接收者免裝 App，直接點圖上的 QR Code 開連結。<br>
+<span class="small">這是替代路線：發送者要先用這頁分享，不是原方式傳普通圖片。</span></p>
+
+<div class="step"><b>第 1 步：選 DM</b>
+<p class="quick">快速選單：
+<button data-quick="https://dingder8461.github.io/qrlink-liff/1105202.jpg">示範 DM（4 碼）</button>
+<button data-quick="https://dingder8461.github.io/qrlink-liff/1105234.jpg">藝術 QR 圖</button></p>
+<p id="recent" class="quick"></p>
+<p>自己的 DM：<input type="file" id="file" accept="image/*"></p>
+<p>或貼圖片網址：<input type="text" id="imageUrl" placeholder="https://…/dm.jpg"></p>
 <button id="load">載入並辨識</button>
-<p>或先選手機裡的 DM 圖片測試辨識（分享仍需公開圖片網址）：<br>
-<input type="file" id="file" accept="image/*"></p>
-<p id="uploadHelp" style="display:none">
-<a href="https://github.com/dingder8461/qrlink-liff/upload/main" target="_blank">開啟 GitHub 上傳頁</a>
-<button id="waitLive">我已上傳，等待上線</button></p>
+<p id="uploadHelp" style="display:none">這張圖還不在網路上，分享前要上傳一次：<br>
+1. <a href="https://github.com/dingder8461/qrlink-liff/upload/main" target="_blank">開啟上傳頁</a>，把圖片拖進去、按 Commit<br>
+2. 回到這頁按下方按鈕，之後全自動
+<br><button id="waitLive">我已上傳，等待上線</button></p></div>
+
+<div class="step"><b>第 2 步：確認辨識</b>
 <div id="wrap"></div>
-<button id="share" disabled>分享到 LINE（shareTargetPicker）</button>
-<pre id="status">尚未載入。</pre>
-<p style="color:#888;font-size:13px">QRLink LIFF 頁面版本 <span id="ver"></span></p>
+<pre id="status">尚未載入。</pre></div>
+
+<div class="step"><b>第 3 步：分享</b><br>
+<button id="share" class="big" disabled>分享到 LINE</button>
+<button id="copyText">複製分享文案</button>
+<p class="small">文案範例：「點圖上的 QR Code 就能開連結，不用掃描喔」＋跨平台連結，
+可貼到 Messenger 或其他地方。</p></div>
+
+<p class="small">隱私：本頁只匿名計數使用次數（開啟、辨識、分享），不記錄你是誰、
+不記錄圖片與網址內容。<label><input type="checkbox" id="countOpt" checked> 允許匿名計數</label></p>
+<p class="small">QRLink LIFF 頁面版本 <span id="ver"></span></p>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="prototype/qrlink-core.js?v=9"></script>
-<script src="liff/flex-builder.js?v=9"></script>
+<script src="prototype/qrlink-core.js?v=10"></script>
+<script src="liff/flex-builder.js?v=10"></script>
 <script>
 "use strict";
 // 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2026-12-31.9";
+const PAGE_VERSION = "2026-12-31.10";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
+
+
+// 匿名計數（第十二輪）：只送事件名到免費計數服務，不送身分/網址/圖片；
+// 失敗靜默、不影響主流程；使用者可取消勾選關閉（記在本機）。
+const COUNT_NS = "qrlink-dingder8461";
+function countEvent(name) {
+  try {
+    if (localStorage.getItem("qrlink-count") === "off") return;
+    fetch("https://abacus.jasoncameron.dev/hit/" + COUNT_NS + "/" + name,
+          { keepalive: true }).catch(() => {});
+  } catch (e) {}
+}
+$("countOpt").checked = localStorage.getItem("qrlink-count") !== "off";
+$("countOpt").addEventListener("change", () =>
+  localStorage.setItem("qrlink-count", $("countOpt").checked ? "on" : "off"));
+
+// 網址記憶：最近用過的 DM（只存在自己手機瀏覽器）
+function remember(url) {
+  try {
+    let list = JSON.parse(localStorage.getItem("qrlink-recent") || "[]");
+    list = [url, ...list.filter(u => u !== url)].slice(0, 5);
+    localStorage.setItem("qrlink-recent", JSON.stringify(list));
+    renderRecent();
+  } catch (e) {}
+}
+function renderRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem("qrlink-recent") || "[]");
+    $("recent").innerHTML = list.length ? "最近用過：" : "";
+    for (const u of list) {
+      const b = document.createElement("button");
+      b.textContent = u.split("/").pop().slice(0, 24);
+      b.addEventListener("click", () => { $("imageUrl").value = u; $("load").click(); });
+      $("recent").appendChild(b);
+    }
+  } catch (e) {}
+}
+renderRecent();
+document.querySelectorAll("[data-quick]").forEach(b =>
+  b.addEventListener("click", () => { $("imageUrl").value = b.dataset.quick; $("load").click(); }));
+
+$("copyText").addEventListener("click", async () => {
+  const url = $("imageUrl").value.trim();
+  const link = "https://dingder8461.github.io/qrlink-liff/viewer.html?img=" +
+    encodeURIComponent(url);
+  const text = "點圖上的 QR Code 就能開連結，不用掃描喔！\n" + link;
+  try { await navigator.clipboard.writeText(text);
+    $("status").textContent += "\n分享文案已複製，可貼到 Messenger／LINE。";
+  } catch (e) { $("status").textContent += "\n分享文案：\n" + text; }
+});
 
 async function initLiff() {
   if (!LIFF_ID) { $("status").textContent += "\nLIFF_ID 未設定：僅預覽，不可分享。"; return; }
@@ -47,6 +117,7 @@ async function initLiff() {
     if (autoShare) { autoShare = false; $("share").click(); }
   }
 }
+countEvent(new URLSearchParams(location.search).get("img") ? "forward-open" : "page-open");
 initLiff().catch(e => { $("status").textContent += "\nLIFF 初始化失敗：" + e.message; });
 
 async function decodeAll(img) {
@@ -148,6 +219,8 @@ $("load").addEventListener("click", async () => {
     $("status").textContent = `辨識 ${objects.length} 碼，Flex 熱區已產生並通過唯一命中檢查：\n` +
       objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
       "\n請人工核對碼數與網址後再分享。";
+    countEvent("decode-ok"); countEvent("decode-codes-" + Math.min(objects.length, 9));
+    remember(url);
     $("share").disabled = !liffReady;
     if (autoShare && liffReady) {  // 轉傳入口：辨識完直接開分享選單
       autoShare = false;
@@ -194,6 +267,7 @@ $("waitLive").addEventListener("click", async () => {
 $("share").addEventListener("click", async () => {
   try {
     const status = await shareFlex(liff, message);
+    if (status === "success") countEvent("share-ok");
     $("status").textContent += "\n分享結果：" + status;
   } catch (e) { $("status").textContent += "\n分享失敗：" + e.message; }
 });
