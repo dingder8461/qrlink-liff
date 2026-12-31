@@ -36,9 +36,6 @@ async function initLiff() {
     (liffReady ? "可用" : "不可用（請確認 LIFF 設定已開啟）");
 }
 initLiff().catch(e => { $("status").textContent += "\nLIFF 初始化失敗：" + e.message; });
-// 轉傳入口：?img= 帶入圖片網址自動辨識，接收者按分享即可轉傳
-const preset = new URLSearchParams(location.search).get("img");
-if (preset) { $("imageUrl").value = preset; $("load").click(); }
 
 async function decodeAll(img) {
   // BarcodeDetector 優先（多碼原生），jsQR 遮罩迴圈備援（最多 12 碼）
@@ -111,4 +108,7 @@ $("share").addEventListener("click", async () => {
     $("status").textContent += "\n分享結果：" + status;
   } catch (e) { $("status").textContent += "\n分享失敗：" + e.message; }
 });
+// 轉傳入口：?img= 帶入圖片網址自動辨識，接收者按分享即可轉傳
+const preset = new URLSearchParams(location.search).get("img");
+if (preset) { $("imageUrl").value = preset; $("load").click(); }
 </script></body></html>
