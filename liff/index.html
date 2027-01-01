@@ -606,7 +606,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.8";
+const PAGE_VERSION = "2027-01-01.9";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -885,7 +885,7 @@ $("file").addEventListener("change", async () => {
 $("imageUrl").addEventListener("input", () => { clearImageState(); });
 $("load").addEventListener("click", async () => {
   const url = $("imageUrl").value.trim();
-  clearImageState(); setStatus("正在載入…");
+  const keepAuto = autoShare; clearImageState(); autoShare = keepAuto; setStatus("正在載入…");
   const img = new Image(); img.crossOrigin = "anonymous"; img.src = url;
   try { await img.decode(); }
   catch (e) { clearImageState(); setStatus("載入失敗，已停用分享。圖片載入失敗（網址/CORS）：" + e.message); return; }
