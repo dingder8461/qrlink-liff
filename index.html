@@ -58,8 +58,8 @@ Cloudinary 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 �
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script src="prototype/qrlink-core.js?v=22"></script>
-<script src="liff/flex-builder.js?v=22"></script>
+<script src="prototype/qrlink-core.js?v=23"></script>
+<script src="liff/flex-builder.js?v=23"></script>
 <script>const improve=(()=>{
 "use strict";
 // 只試最小面積的一個角度。同面積時選較接近零度者。
@@ -352,7 +352,7 @@ function remaining({width:w,height:h,data},found){
 function regions(mask,w,h){
   const step=Math.max(4,Math.ceil(Math.min(w,h)/160));
   const W=Math.ceil(w/step),H=Math.ceil(h/step);
-  const cells=new Int32Array(W*H),out=[];
+  const cells=new Int32Array(W*H),out=[],dense=[];
   for(let y=0;y<h;y++){
     const row=Math.floor(y/step)*W;
     for(let x=0;x<w;x++)if(mask[y*w+x])cells[row+Math.floor(x/step)]++;
@@ -373,9 +373,11 @@ function regions(mask,w,h){
     }
     const dx=(r-l)*step,dy=(b-t)*step;
     if(Math.min(dx,dy)<48||Math.max(dx,dy)>1.5*Math.min(dx,dy)||
-       mass<dx*dy*.12||mass>dx*dy*.75)continue;
-    out.push({x:l*step,y:t*step,width:dx,height:dy,mass});
+       mass<dx*dy*.12||mass>dx*dy*.80)continue;
+    const frameOnly=mass>dx*dy*.75;
+    (frameOnly?dense:out).push({x:l*step,y:t*step,width:dx,height:dy,mass,frameOnly});
   }
+  if(!out.length&&dense.length===1)return dense;
   return out.sort((a,b)=>b.mass-a.mass).slice(0,6);
 }
 
@@ -388,6 +390,7 @@ function recoverRemaining(bitmap,result,jsqr,iou,ops,centerOnly=false){
     width:Math.ceil(w*.46),height:Math.ceil(h*.46)}]:regions(mask,w,h);
   for(const box of boxes){
     if(result.found.length>=12)break;
+    if(box.frameOnly&&!ops.allowDense){attempts.push({box});continue;}
     const pad=Math.ceil(.08*Math.min(box.width,box.height));
     const x0=box.x-pad,y0=box.y-pad,width=box.width+2*pad,height=box.height+2*pad;
     const data=new Uint8ClampedArray(width*height*4).fill(255);
@@ -423,7 +426,7 @@ if(typeof module!=="undefined")module.exports={recoverRemaining};
 
 "use strict";
 // 從旋正後的邊緣投影估格距。兩軸必須同時具有週期，不靠網址或指定碼尺寸。
-function lattice(img,jsqr,records){
+function lattice(img,jsqr,records,visible=null,retry=false){
   const {width:w,height:h,data}=img;
   const size=Math.min(w,h);
   if(size<90)return null;
@@ -454,17 +457,34 @@ function lattice(img,jsqr,records){
     }
   }
   if(!grid)return null;
+  if(retry){
+    const pitch=grid.pitch*2,X=peak(xs,pitch),Y=peak(ys,pitch);
+    if(Math.min(X.power,Y.power)>=.6*best){
+      const center=(n,a)=>(Math.round(n/2/pitch-a.phase-.5)+a.phase+.5)*pitch;
+      grid={pitch,cx:center(w,X),cy:center(h,Y),power:Math.min(X.power,Y.power)};
+    }
+  }
   records.push(grid);
   // 三組定位圖案連同分隔線只用來評分。保留每個資料格的原始取樣。
   const {pitch:p,cx,cy}=grid;
-  let fit=.78,choice;
+  let fit=visible?.90:.78,choice;
   for(let m=21;m<=Math.min(177,size/p);m+=4){
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
       const l=cx+(dx-m/2)*p,t=cy+(dy-m/2)*p;
       if(l<0||t<0||l+m*p>w||t+m*p>h)continue;
-      const cell=(x,y)=>dark(Math.floor(l+(x+.5)*p),Math.floor(t+(y+.5)*p));
-      const corners=[];
-      for(const a of [0,1])for(const b of [0,1]){
+      const cell=visible&&retry?function edgeSample(x,y){
+  const cx=l+(x+.5)*p,cy=t+(y+.5)*p;
+  const i=Math.floor(cx),j=Math.floor(cy);
+  if(visible(i,j))return dark(i,j);
+  let black=0,seen=0;
+  for(const dx of [-.4,0,.4])for(const dy of [-.4,0,.4]){
+    const u=Math.floor(cx+p*dx),v=Math.floor(cy+p*dy);
+    if(visible(u,v)){seen++;if(dark(u,v))black++;}
+  }
+  return seen>0&&2*black>seen;
+}:(x,y)=>dark(Math.floor(l+(x+.5)*p),Math.floor(t+(y+.5)*p));
+      const corners=visible?visibleFinders(m,l,t,p,cell,visible,retry):[];
+      if(!visible)for(const a of [0,1])for(const b of [0,1]){
         let ok=0;
         for(let x=0;x<8;x++)for(let y=0;y<8;y++){
           const d=Math.max(Math.abs(x-3),Math.abs(y-3));
@@ -472,6 +492,7 @@ function lattice(img,jsqr,records){
         }
         corners.push({a,b,ok});
       }
+      if(corners.length<3)continue;
       const three=corners.sort((a,b)=>b.ok-a.ok).slice(0,3);
       const score=three.reduce((s,c)=>s+c.ok,0)/192;
       if(score>fit&&three[2].ok>=42){fit=score;choice={m,l,t,cell,three};}
@@ -535,15 +556,15 @@ if(typeof module!=="undefined")module.exports={enhance};
 // 與 Muse 的矩形熱區交換像素座標，補掃只處理 jsQR 備援路徑。
 // 僅在上一輪完全無碼且剩餘區域疑似有黑色外框時重試一次。
 // data 是 recoverRemaining 建立的局部遮罩副本。原圖與分享用 JPG 維持不變。
-function retryFrame(data,width,height,found,overlap,first){
-  if(first.inverse||found.length||first.attempts?.length!==1)return;
-  const {box}=first.attempts[0];
-  if(box.mass<.45*box.width*box.height||Math.max(box.width,box.height)>800)return;
-  function removeFrame(img,prior){
+const noFrame=Error('無四邊框');
+// 僅在 .12 已判定為單框重試時使用。只讀黑白遮罩副本，不回寫來源。
+function frameOps(useVisible){
+  let inside,visible;
+  function strip(img,prior){
     const {data,width:w,height:h}=img;
     const xs=new Uint32Array(w),ys=new Uint32Array(h);
     for(let i=0;i<w*h;i++)if(data[4*i]<128){xs[i%w]++;ys[Math.floor(i/w)]++;}
-    const bands=(arr,n)=>{
+    function interior(arr,n){
       const a=arr.findIndex(v=>v>=.76*n);
       let b=arr.length-1;
       while(b>=0&&arr[b]<.76*n)b--;
@@ -552,19 +573,82 @@ function retryFrame(data,width,height,found,overlap,first){
       while(arr[l+1]>=.76*n)l++;
       while(arr[r-1]>=.76*n)r--;
       if(l-a<4||b-r<4||r-l<.5*arr.length)return null;
-      return i=>(i>=a&&i<=l)||(i>=r&&i<=b);
-    };
-    const col=bands(xs,h),row=bands(ys,w);
+      return [l+1,r];
+    }
+    const col=interior(xs,h),row=interior(ys,w);
     if(!col||!row)throw noFrame;
-    for(let i=0;i<w*h;i++)if(col(i%w)||row(Math.floor(i/w)))
+    const [left,right]=col,[top,bottom]=row;
+    inside=(x,y)=>left<=x&&x<right&&top<=y&&y<bottom;
+    for(let i=0;i<w*h;i++)if(!inside(i%w,Math.floor(i/w)))
       data[4*i]=data[4*i+1]=data[4*i+2]=255;
-    return texture(img,prior);
+
+    // 每隔兩像素取框內相鄰的黑白跳變。排除被框切斷的邊界。
+    const pts=[];
+    for(let y=top+1;y<bottom;y+=2)for(let x=left+1;x<right;x+=2){
+      const i=4*(y*w+x);
+      if(data[i]!==data[i-4])pts.push(x-w/2,y+.5-h/2);
+      if(data[i]!==data[i-4*w])pts.push(x+.5-w/2,y-h/2);
+      if(pts.length>32768)return texture(img,prior);
+    }
+    if(pts.length<400)return texture(img,prior);
+    const peak=edgePeak(pts,w,h);
+    // 和原 texture 的 ratio 定義不同。通過本地門檻才讓 recoverRemaining 採用。
+    return peak.contrast>=1.3?{angle:peak.angle,ratio:2}:texture(img,prior);
   }
-  const noFrame=Error("無四邊框");
+  function plan(w,h,a){
+    const t=transform(w,h,a);
+    visible=(x,y)=>inside(...t.back([x+.5,y+.5]));
+    return t;
+  }
+  return {allowDense:true,transform:plan,rotated,texture:strip,append,
+    finderCrop:img=>lattice(img,jsQR,[],useVisible?visible:null)||lattice(img,jsQR,[],visible,true)};
+}
+
+// 以 2 px 為一格，計算兩投影軸落在同格的邊緣點對數。
+function edgePeak(pts,w,h){
+  const offset=Math.ceil(Math.hypot(w,h)/2)+1;
+  const bins=new Uint32Array(2*offset);
+  let best=0,angle=0,total=0;
+  for(let a=-45;a<45;a++){
+    const c=Math.cos(a*Math.PI/180),s=Math.sin(a*Math.PI/180);
+    let score=0;
+    bins.fill(0);
+    for(let i=0;i<pts.length;i+=2){
+      const x=pts[i],y=pts[i+1];
+      score+=bins[Math.floor((offset+c*x-s*y)/2)]++;
+      score+=bins[offset+Math.floor((offset+s*x+c*y)/2)]++;
+    }
+    total+=score;
+    if(score>best){best=score;angle=a;}
+  }
+  return {angle,contrast:90*best/(total||1)};
+}
+
+// 定位圖案的可見格獨立計分。資料區仍由原本的 cell 與 jsQR 讀取。
+function visibleFinders(m,l,t,p,cell,visible,retry){
+  const corners=[];
+  for(const a of [0,1])for(const b of [0,1]){
+    let ok=0,seen=0;
+    for(let x=0;x<8;x++)for(let y=0;y<8;y++){
+      const u=a?m-1-x:x,v=b?m-1-y:y;
+      if(!visible(Math.floor(l+(u+.5)*p),Math.floor(t+(v+.5)*p)))continue;
+      seen++;
+      const d=Math.max(Math.abs(x-3),Math.abs(y-3));
+      if(cell(u,v)===(d===3||d<=1))ok++;
+    }
+    if((seen>=18&&ok>=.85*seen||retry&&seen>=10&&ok===seen))corners.push({a,b,ok:64*ok/seen});
+  }
+  return corners;
+}
+
+function retryFrame(data,width,height,found,overlap,first){
+  if(first.inverse||found.length||first.attempts?.length!==1)return;
+  const {box}=first.attempts[0];
+  if(box.mass<.45*box.width*box.height||Math.max(box.width,box.height)>800)return;
   try{
     const probe=[];
     enhance({width,height,data},{found:probe},jsQR,overlap,
-      {transform,rotated,texture:removeFrame,append,finderCrop:img=>lattice(img,jsQR,[],.74)},
+      frameOps(true),
       recoverRemaining,false);
     if(probe.length===1&&/^https:\/\//i.test(probe[0].payload))found.push(probe[0]);
   }catch(e){if(e!==noFrame)throw e;}
@@ -644,7 +728,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.12";
+const PAGE_VERSION = "2027-01-01.13";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -732,7 +816,8 @@ async function decodeAll(img) {
       const codes = await Promise.race([
         new BarcodeDetector({ formats: ["qr_code"] }).detect(img),
         new Promise((_, rej) => setTimeout(() => rej(Error("timeout")), 8000))]);
-      if (codes.length) return codes.map(c => {
+      const nonempty=codes.filter(c=>typeof c.rawValue==='string'&&c.rawValue.trim());
+      if (nonempty.length) return nonempty.map(c => {
         const xs = c.cornerPoints.map(p => p.x), ys = c.cornerPoints.map(p => p.y);
         const l = Math.min(...xs), r = Math.max(...xs),
               t = Math.min(...ys), b = Math.max(...ys);
