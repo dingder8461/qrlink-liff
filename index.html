@@ -2,96 +2,94 @@
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QRLink：把 DM 變成可點的 LINE 訊息</title>
-<style>body{font-family:system-ui,sans-serif;margin:16px;line-height:1.6;font-size:17px}
-h2{font-size:22px}button{font-size:18px;padding:12px 20px;margin:6px 4px;border-radius:10px}
-.big{background:#06c755;color:#fff;border:0;font-weight:bold}
-input[type=text]{width:100%;font-size:16px;padding:10px;box-sizing:border-box}
-.step{background:#f7f7f7;border-radius:12px;padding:12px 16px;margin:12px 0}
-.step b{font-size:19px}.quick button{font-size:16px;padding:8px 14px}
-#wrap{position:relative;max-width:520px}#wrap img{width:100%;display:block}
+<style>body{font-family:system-ui,sans-serif;margin:16px;line-height:1.6;font-size:18px}
+h2{font-size:23px;margin:4px 0}
+.big{display:block;width:100%;font-size:21px;font-weight:bold;padding:16px;margin:12px 0;
+border:0;border-radius:12px;background:#06c755;color:#fff;cursor:pointer;text-align:center;box-sizing:border-box}
+.big:disabled{background:#bbb}
+input[type=text]{width:100%;font-size:17px;padding:12px;box-sizing:border-box;margin:4px 0}
+#wrap{position:relative;max-width:520px;margin:8px auto}#wrap img{width:100%;display:block;border-radius:8px}
 .hot{position:absolute;border:2px solid #06c755;background:rgba(6,199,85,.15);box-sizing:border-box}
-#makeWrap{position:relative;max-width:520px}#makeWrap img{width:100%;display:block}
 .qrbox{position:absolute;background:#fff;padding:1.5%;box-sizing:border-box;touch-action:none;cursor:move;border:2px dashed #06c755}
 .qrbox canvas{width:100%;display:block}.qrbox .lab{text-align:center;font-weight:bold;color:#111;line-height:1.2}
-.qrrow{border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0}
-#status{white-space:pre-wrap;background:#f4f4f4;padding:10px;font-size:16px}
-.small{color:#666;font-size:14px}</style></head>
+.qrrow{border:1px solid #ddd;border-radius:10px;padding:10px;margin:8px 0;font-size:16px}
+#status{white-space:pre-wrap;background:#f4f4f4;padding:12px;font-size:17px;border-radius:10px}
+.small{color:#555;font-size:14px}details{margin:16px 0}summary{font-size:17px;cursor:pointer}
+button{font-size:16px;padding:9px 14px;margin:4px;border-radius:9px}
+.consent{background:#fff8e1;border:1px solid #e6c200;border-radius:10px;padding:10px 12px;font-size:15px}</style></head>
 <body>
-<h2>QRLink：把 DM 變成可點的 LINE 訊息</h2>
-<p>接收者免裝 App，直接點圖上的 QR Code 開連結。<br>
-<span class="small">這是替代路線：發送者要先用這頁分享，不是原方式傳普通圖片。</span></p>
+<h2>QRLink：點圖上的 QR 就開連結</h2>
+<p class="small">接收者免裝 App。選一張 DM 圖，按分享就好；圖上沒有 QR 也沒關係，輸入連結會自動加上。</p>
 
-<div class="step"><b>製作 DM：照片沒有 QR 時</b>
-<p class="small">選一張照片，輸入連結，把 QR Code 合成進圖片輸出 JPG，
-之後照下面步驟上傳分享，就變成可點的 DM。QR 可拖曳移位置。</p>
-<p>選照片：<input type="file" id="makeFile" accept="image/*"></p>
-<div id="makeWrap"></div>
+<label class="big">📷 選一張 DM 圖<input type="file" id="file" accept="image/*" hidden></label>
+<div id="wrap"></div>
+<div id="addQrArea" style="display:none">
+<p><b>這張圖沒有 QR。</b>輸入要連到的網址，QR 會出現在圖上（可拖曳位置）：</p>
 <div id="qrList"></div>
 <button id="addQr">＋ 再加一個 QR（最多 4 個）</button>
-<button id="makeDm" class="big">合成 JPG 並自我驗證</button>
-<p id="makeOut"></p></div>
+</div>
+<pre id="status">選圖後會自動辨識。</pre>
+<div class="consent"><label><input type="checkbox" id="consent">
+我同意分享時把這張圖上傳到<b>公開網址</b>（免費托管 Telegraph，備援 tmpfiles 約 60 分鐘失效）：
+任何人拿到連結都能看、<b>上傳後無法刪除</b>。敏感或私人圖片請不要用。
+上傳前會重新編碼去除照片定位等 EXIF 資訊。</label></div>
+<button id="share" class="big" disabled>分享到 LINE</button>
 
-<div class="step"><b>第 1 步：選 DM</b>
-<p class="quick">快速選單：
+<details><summary>進階功能（平常不用）</summary>
+<p>貼圖片網址：<input type="text" id="imageUrl" placeholder="https://…/dm.jpg">
+<button id="load">載入並辨識</button></p>
+<p class="small">快速選單：
 <button data-quick="https://dingder8461.github.io/qrlink-liff/1105202.jpg">示範 DM（4 碼）</button>
 <button data-quick="https://dingder8461.github.io/qrlink-liff/1105234.jpg">藝術 QR 圖</button></p>
-<p id="recent" class="quick"></p>
-<p>自己的 DM：<input type="file" id="file" accept="image/*"></p>
-<p>或貼圖片網址：<input type="text" id="imageUrl" placeholder="https://…/dm.jpg"></p>
-<button id="load">載入並辨識</button>
-<p id="uploadHelp" style="display:none">這張圖還不在網路上，分享前要上傳一次：<br>
-1. <a href="https://github.com/dingder8461/qrlink-liff/upload/main" target="_blank">開啟上傳頁</a>，把圖片拖進去、按 Commit<br>
-2. 回到這頁按下方按鈕，之後全自動
-<br><button id="waitLive">我已上傳，等待上線</button></p></div>
-
-<div class="step"><b>第 2 步：確認辨識</b>
-<div id="wrap"></div>
-<pre id="status">尚未載入。</pre></div>
-
-<div class="step"><b>第 3 步：分享</b><br>
-<button id="share" class="big" disabled>分享到 LINE</button>
-<button id="copyText">複製分享文案</button>
-<p class="small">文案範例：「點圖上的 QR Code 就能開連結，不用掃描喔」＋跨平台連結，
-可貼到 Messenger 或其他地方。</p></div>
-
-<p class="small">隱私：本頁只匿名計數使用次數（開啟、辨識、分享、製作 DM），不記錄你是誰、
-不記錄圖片與網址內容。<label><input type="checkbox" id="countOpt" checked> 允許匿名計數</label></p>
-<p class="small">QRLink LIFF 頁面版本 <span id="ver"></span></p>
+<p id="recent" class="small"></p>
+<button id="copyText">複製跨平台分享文案</button>
+<button id="download" style="display:none">下載合成 JPG</button>
+<p class="small">不想用自動上傳：可手動上傳到自己的 GitHub 倉庫
+<a href="https://github.com/dingder8461/qrlink-liff/upload/main" target="_blank">qrlink-liff 上傳頁</a>，
+檔名用 <span id="manualName">qrlink-dm.jpg</span>，上傳後按
+<button id="waitLive">我已上傳，等待上線</button></p>
+<p class="small">隱私：只匿名計數使用次數（開啟、辨識、分享、製作、上傳成功/失敗），
+不記錄你是誰、不記錄圖片與網址內容。
+<label><input type="checkbox" id="countOpt" checked> 允許匿名計數</label></p>
+</details>
+<p class="small">QRLink LIFF 頁面版本 <span id="ver"></span>（替代路線：發送者先用這頁分享，不是原方式傳普通圖片）</p>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script src="prototype/qrlink-core.js?v=2027-01-01.1"></script>
-<script src="liff/flex-builder.js?v=2027-01-01.1"></script>
+<script src="prototype/qrlink-core.js"></script>
+<script src="liff/flex-builder.js"></script>
 <script>
 "use strict";
-// 部署前填入公開 LIFF ID（不是密鑰；禁止放入 channel secret/token）
-const PAGE_VERSION = "2027-01-01.1";
+const PAGE_VERSION = "2027-01-01.2";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
-
-
-// 匿名計數（第十二輪）：只送事件名到免費計數服務，不送身分/網址/圖片；
-// 失敗靜默、不影響主流程；使用者可取消勾選關閉（記在本機）。
-const COUNT_NS = "qrlink-dingder8461";
+let curImg = null, curObjects = [], curUrl = null, curBlob = null;
+const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
+const PRESETS = { "右下": [0.68, 0.68], "左下": [0.04, 0.68], "右上": [0.68, 0.04],
+                  "左上": [0.04, 0.04], "中央": [0.36, 0.36] };
+$("ver").textContent = PAGE_VERSION;
+function setStatus(t) { $("status").textContent = t; }
 function countEvent(name) {
   try {
     if (localStorage.getItem("qrlink-count") === "off") return;
-    fetch("https://abacus.jasoncameron.dev/hit/" + COUNT_NS + "/" + name,
+    fetch("https://abacus.jasoncameron.dev/hit/qrlink-dingder8461/" + name,
           { keepalive: true }).catch(() => {});
   } catch (e) {}
 }
 $("countOpt").checked = localStorage.getItem("qrlink-count") !== "off";
 $("countOpt").addEventListener("change", () =>
   localStorage.setItem("qrlink-count", $("countOpt").checked ? "on" : "off"));
-
-// 網址記憶：最近用過的 DM（只存在自己手機瀏覽器）
+$("consent").checked = localStorage.getItem("qrlink-upload-consent") === "yes";
+$("consent").addEventListener("change", () => {
+  localStorage.setItem("qrlink-upload-consent", $("consent").checked ? "yes" : "no");
+  refreshShare();
+});
 function remember(url) {
   try {
     let list = JSON.parse(localStorage.getItem("qrlink-recent") || "[]");
     list = [url, ...list.filter(u => u !== url)].slice(0, 5);
-    localStorage.setItem("qrlink-recent", JSON.stringify(list));
-    renderRecent();
+    localStorage.setItem("qrlink-recent", JSON.stringify(list)); renderRecent();
   } catch (e) {}
 }
 function renderRecent() {
@@ -109,32 +107,22 @@ function renderRecent() {
 renderRecent();
 document.querySelectorAll("[data-quick]").forEach(b =>
   b.addEventListener("click", () => { $("imageUrl").value = b.dataset.quick; $("load").click(); }));
-
 $("copyText").addEventListener("click", async () => {
-  const url = $("imageUrl").value.trim();
-  const link = "https://dingder8461.github.io/qrlink-liff/viewer.html?img=" +
-    encodeURIComponent(url);
-  const text = "點圖上的 QR Code 就能開連結，不用掃描喔！\n" + link;
-  try { await navigator.clipboard.writeText(text);
-    $("status").textContent += "\n分享文案已複製，可貼到 Messenger／LINE。";
-  } catch (e) { $("status").textContent += "\n分享文案：\n" + text; }
+  const url = curUrl || $("imageUrl").value.trim();
+  const text = "點圖上的 QR Code 就能開連結，不用掃描喔！\n" +
+    "https://dingder8461.github.io/qrlink-liff/viewer.html?img=" + encodeURIComponent(url);
+  try { await navigator.clipboard.writeText(text); setStatus($("status").textContent + "\n分享文案已複製。"); }
+  catch (e) { setStatus($("status").textContent + "\n分享文案：\n" + text); }
 });
-
 async function initLiff() {
-  if (!LIFF_ID) { $("status").textContent += "\nLIFF_ID 未設定：僅預覽，不可分享。"; return; }
   await liff.init({ liffId: LIFF_ID });
   liffReady = liff.isApiAvailable("shareTargetPicker");
-  $("ver").textContent = PAGE_VERSION;
-  $("status").textContent += "\nLIFF 初始化完成，shareTargetPicker：" +
-    (liffReady ? "可用" : "不可用（請確認 LIFF 設定已開啟）");
-  if (message && liffReady) {  // 辨識先完成時，初始化後補開分享
-    $("share").disabled = false;
-    if (autoShare) { autoShare = false; $("share").click(); }
-  }
+  if (!liffReady) setStatus($("status").textContent + "\n（shareTargetPicker 不可用，請確認 LIFF 設定）");
+  refreshShare();
+  if (autoShare && message && liffReady) { autoShare = false; $("share").click(); }
 }
 countEvent(new URLSearchParams(location.search).get("img") ? "forward-open" : "page-open");
-initLiff().catch(e => { $("status").textContent += "\nLIFF 初始化失敗：" + e.message; });
-
+initLiff().catch(e => setStatus($("status").textContent + "\nLIFF 初始化失敗：" + e.message));
 async function decodeAll(img) {
   // BarcodeDetector 優先（多碼原生），jsQR 遮罩迴圈備援（最多 12 碼）
   if ("BarcodeDetector" in window) {
@@ -212,86 +200,6 @@ async function decodeAll(img) {
   return found;
 }
 
-$("load").addEventListener("click", async () => {
-  const url = $("imageUrl").value.trim();
-  $("status").textContent = "載入中…"; message = null; $("share").disabled = true;
-  const img = new Image(); img.crossOrigin = "anonymous"; img.src = url;
-  try { await img.decode(); }
-  catch (e) { $("status").textContent = "圖片載入失敗（網址/CORS）："+e.message; return; }
-  const objects = await decodeAll(img);
-  $("wrap").innerHTML = ""; $("wrap").appendChild(img);
-  for (const o of objects) {
-    const d = document.createElement("div"); d.className = "hot";
-    const [[x, y], [r], , [, b]] = o.polygon;
-    d.style.cssText = `left:${x*100}%;top:${y*100}%;width:${(r-x)*100}%;height:${(b-y)*100}%`;
-    d.title = o.payload; $("wrap").appendChild(d);
-  }
-  try {
-    message = buildFlexMessage({ imageUrl: url, width: img.naturalWidth,
-                                 height: img.naturalHeight, objects,
-                                 shareUrl: "https://liff.line.me/" + LIFF_ID +
-                                   "?v=" + PAGE_VERSION + "&img=" + encodeURIComponent(url) });
-    $("status").textContent = `辨識 ${objects.length} 碼，Flex 熱區已產生並通過唯一命中檢查：\n` +
-      objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
-      "\n請人工核對碼數與網址後再分享。";
-    countEvent("decode-ok"); countEvent("decode-codes-" + Math.min(objects.length, 9));
-    remember(url);
-    $("share").disabled = !liffReady;
-    if (autoShare && liffReady) {  // 轉傳入口：辨識完直接開分享選單
-      autoShare = false;
-      $("status").textContent += "\n開啟分享選單…";
-      $("share").click();
-    }
-  } catch (e) { $("status").textContent = "產生 Flex 失敗：" + e.message; }
-});
-
-$("file").addEventListener("change", async () => {
-  const f = $("file").files[0]; if (!f) return;
-  const img = new Image(); img.src = URL.createObjectURL(f);
-  try { await img.decode(); } catch (e) {
-    $("status").textContent = "圖片讀取失敗：" + e.message; return; }
-  $("status").textContent = "辨識中…";
-  let objects;
-  try { objects = await decodeAll(img); }
-  catch (e) { $("status").textContent = "辨識失敗：" + e.message; return; }
-  $("wrap").innerHTML = ""; $("wrap").appendChild(img);
-  $("status").textContent = `本機辨識 ${objects.length} 碼：\n` +
-    objects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
-    "\n分享需要公開圖片網址。點下方連結上傳到 qrlink-liff 倉庫，" +
-    "上傳後按「等待上線」會自動接續辨識分享。";
-  $("uploadHelp").style.display = "block";
-  $("imageUrl").value = "https://dingder8461.github.io/qrlink-liff/" +
-    encodeURIComponent(f.name);
-});
-
-$("waitLive").addEventListener("click", async () => {
-  const url = $("imageUrl").value.trim();
-  $("status").textContent = "等待圖片上線（GitHub Pages 約 1 分鐘）…";
-  for (let i = 0; i < 40; i++) {
-    const ok = await new Promise(res => {
-      const im = new Image(); im.crossOrigin = "anonymous";
-      im.onload = () => res(true); im.onerror = () => res(false);
-      im.src = url + "?t=" + Date.now();
-    });
-    if (ok) { autoShare = true; $("load").click(); return; }
-    await new Promise(r => setTimeout(r, 3000));
-  }
-  $("status").textContent = "等待逾時：請確認檔名與上傳是否成功。";
-});
-
-$("share").addEventListener("click", async () => {
-  try {
-    const status = await shareFlex(liff, message);
-    if (status === "success") countEvent("share-ok");
-    $("status").textContent += "\n分享結果：" + status;
-  } catch (e) { $("status").textContent += "\n分享失敗：" + e.message; }
-});
-
-// ---- 第十三輪：DM 製作（照片+QR 合成 JPG）----
-let makeImg = null;
-const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
-const PRESETS = { "右下": [0.68, 0.68], "左下": [0.04, 0.68], "右上": [0.68, 0.04],
-                  "左上": [0.04, 0.04], "中央": [0.36, 0.36] };
 function qrMatrix(text) {
   if (typeof qrcode === "undefined")
     throw Error("QR 產生函式庫載入失敗，請確認網路後重新整理頁面。");
@@ -319,7 +227,7 @@ function renderQrList() {
       ${qrEntries.length>1?'<button>移除</button>':""}`;
     const [urlIn, labIn] = d.querySelectorAll("input[type=text]");
     urlIn.value = e.url; labIn.value = e.label;
-    urlIn.addEventListener("input", () => { e.url = urlIn.value.trim(); renderMakePreview(); });
+    urlIn.addEventListener("input", () => { e.url = urlIn.value.trim(); renderMakePreview(); refreshShare(); });
     labIn.addEventListener("input", () => { e.label = labIn.value.trim(); renderMakePreview(); });
     d.querySelector("select").addEventListener("change", ev => {
       [e.x, e.y] = PRESETS[ev.target.value]; renderMakePreview(); });
@@ -331,9 +239,9 @@ function renderQrList() {
   });
 }
 function renderMakePreview() {
-  const wrap = $("makeWrap");
+  const wrap = $("wrap");
   wrap.querySelectorAll(".qrbox").forEach(n => n.remove());
-  if (!makeImg) return;
+  if (!curImg) return;
   for (const e of qrEntries) {
     if (!e.url) continue;
     const d = document.createElement("div"); d.className = "qrbox";
@@ -357,76 +265,171 @@ function renderMakePreview() {
     wrap.appendChild(d);
   }
 }
-$("makeFile").addEventListener("change", async () => {
-  const f = $("makeFile").files[0]; if (!f) return;
-  makeImg = new Image(); makeImg.src = URL.createObjectURL(f);
-  try { await makeImg.decode(); } catch (e) {
-    $("status").textContent = "照片讀取失敗：" + e.message; return; }
-  $("makeWrap").innerHTML = ""; $("makeWrap").appendChild(makeImg);
-  renderMakePreview();
-  $("status").textContent = "照片已載入，輸入連結後 QR 會出現在圖上，可拖曳位置。";
+
+function showHotspots(objects) {
+  $("wrap").querySelectorAll(".hot").forEach(n => n.remove());
+  for (const o of objects) {
+    const d = document.createElement("div"); d.className = "hot";
+    const [[x, y], [r], , [, b]] = o.polygon;
+    d.style.cssText = `left:${x*100}%;top:${y*100}%;width:${(r-x)*100}%;height:${(b-y)*100}%`;
+    d.title = o.payload; $("wrap").appendChild(d);
+  }
+}
+function needsQr() { return curImg && curObjects.length === 0; }
+function refreshShare() {
+  const ready = curImg && (curObjects.length > 0 ||
+    qrEntries.some(e => /^https?:\/\//.test(e.url)));
+  $("share").disabled = !(ready && liffReady);
+}
+async function setImage(img, url) {
+  curImg = img; curUrl = url || null; curBlob = null; message = null;
+  $("wrap").innerHTML = ""; $("wrap").appendChild(img);
+  setStatus("辨識中…");
+  curObjects = await decodeAll(img);
+  showHotspots(curObjects);
+  $("addQrArea").style.display = needsQr() ? "block" : "none";
+  if (curObjects.length) {
+    setStatus(`找到 ${curObjects.length} 個 QR：\n` +
+      curObjects.map((o, i) => `${i+1}. ${o.payload}`).join("\n") +
+      "\n按下方「分享到 LINE」就好。");
+    countEvent("decode-ok"); countEvent("decode-codes-" + Math.min(curObjects.length, 9));
+  } else {
+    setStatus("這張圖沒有 QR。輸入連結後按「分享到 LINE」，會自動加上 QR。");
+    renderQrList(); renderMakePreview();
+  }
+  refreshShare();
+}
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0]; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f);
+  try { await img.decode(); } catch (e) { setStatus("圖片讀取失敗：" + e.message); return; }
+  await setImage(img, null);
+});
+$("load").addEventListener("click", async () => {
+  const url = $("imageUrl").value.trim();
+  const img = new Image(); img.crossOrigin = "anonymous"; img.src = url;
+  try { await img.decode(); }
+  catch (e) { setStatus("圖片載入失敗（網址/CORS）：" + e.message); return; }
+  await setImage(img, url); remember(url);
+  if (autoShare && liffReady && curObjects.length) { autoShare = false; $("share").click(); }
+});
+$("waitLive").addEventListener("click", async () => {
+  const url = $("imageUrl").value.trim();
+  setStatus("等待圖片上線（GitHub Pages 約 1 分鐘）…");
+  for (let i = 0; i < 40; i++) {
+    const ok = await new Promise(res => {
+      const im = new Image(); im.crossOrigin = "anonymous";
+      im.onload = () => res(true); im.onerror = () => res(false);
+      im.src = url + "?t=" + Date.now();
+    });
+    if (ok) { autoShare = true; $("load").click(); return; }
+    await new Promise(r => setTimeout(r, 3000));
+  }
+  setStatus("等待逾時：請確認檔名與上傳是否成功。");
 });
 $("addQr").addEventListener("click", () => {
-  if (qrEntries.length >= 4) { $("status").textContent = "最多 4 個 QR。"; return; }
+  if (qrEntries.length >= 4) { setStatus("最多 4 個 QR。"); return; }
   qrEntries.push({ url: "", label: "", x: 0.04, y: 0.04, size: 0.28 });
   renderQrList();
 });
-renderQrList();
-$("makeDm").addEventListener("click", async () => {
-  const entries = qrEntries.filter(e => e.url);
-  if (!makeImg) { $("status").textContent = "請先選一張照片。"; return; }
-  if (!entries.length) { $("status").textContent = "請至少輸入一個連結。"; return; }
+// 合成/重新編碼：去除 EXIF、壓到托管上限內；有輸入連結時把 QR 畫進圖
+async function renderFinalBlob() {
+  const entries = needsQr() ? qrEntries.filter(e => e.url) : [];
   for (const e of entries)
-    if (!/^https?:\/\//.test(e.url)) {
-      $("status").textContent = "連結要以 https:// 開頭：" + e.url; return; }
-  const scale = Math.min(1, 2048 / Math.max(makeImg.naturalWidth, makeImg.naturalHeight));
-  const W = Math.round(makeImg.naturalWidth*scale), H = Math.round(makeImg.naturalHeight*scale);
-  const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
-  const c = canvas.getContext("2d"); c.drawImage(makeImg, 0, 0, W, H);
-  try {
+    if (!/^https?:\/\//.test(e.url)) throw Error("連結要以 https:// 開頭：" + e.url);
+  let maxSide = 2048, quality = 0.92, blob = null, canvas = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const scale = Math.min(1, maxSide / Math.max(curImg.naturalWidth, curImg.naturalHeight));
+    const W = Math.round(curImg.naturalWidth*scale), H = Math.round(curImg.naturalHeight*scale);
+    canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
+    const c = canvas.getContext("2d");
+    c.fillStyle = "#fff"; c.fillRect(0, 0, W, H); c.drawImage(curImg, 0, 0, W, H);
     for (const e of entries) {
-      const plate = e.size * W, quiet = plate * 0.08;
-      const labelH = e.label ? plate * 0.2 : 0;
+      const plate = e.size * W, quiet = plate * 0.08, labelH = e.label ? plate * 0.2 : 0;
       const x = e.x * W, y = Math.min(e.y * H, H - plate - labelH);
       c.fillStyle = "#fff"; c.fillRect(x, y, plate, plate + labelH);
       const q = qrMatrix(e.url), n = q.getModuleCount(), m = (plate - 2*quiet) / n;
       c.fillStyle = "#000";
       for (let r = 0; r < n; r++) for (let col = 0; col < n; col++)
         if (q.isDark(r, col))
-          c.fillRect(Math.floor(x+quiet+col*m), Math.floor(y+quiet+r*m),
-                     Math.ceil(m), Math.ceil(m));
+          c.fillRect(Math.floor(x+quiet+col*m), Math.floor(y+quiet+r*m), Math.ceil(m), Math.ceil(m));
       if (e.label) { c.fillStyle = "#111"; c.textAlign = "center";
         c.font = `bold ${Math.round(plate*0.12)}px system-ui, sans-serif`;
         c.fillText(e.label, x + plate/2, y + plate + labelH*0.72); }
     }
-  } catch (err) { $("status").textContent = "合成失敗：" + err.message; return; }
-  const blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.92));
+    blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", quality));
+    if (blob.size <= 4.5 * 1024 * 1024) break;
+    maxSide = Math.round(maxSide * 0.75); quality = Math.max(0.7, quality - 0.08);
+  }
+  return { blob, width: canvas.width, height: canvas.height, entries };
+}
+// 免費托管（需使用者勾選同意才呼叫）：Telegraph 主、tmpfiles 備援（約60分鐘失效）
+async function uploadPublic(blob) {
   const name = "qrlink-dm-" + Date.now() + ".jpg";
-  const objUrl = URL.createObjectURL(blob);
-  $("makeOut").innerHTML = "";
+  try {
+    const fd = new FormData(); fd.append("file", blob, name);
+    const r = await fetch("https://telegra.ph/upload", { method: "POST", body: fd });
+    const j = await r.json();
+    if (r.ok && Array.isArray(j) && j[0] && j[0].src)
+      return { url: "https://telegra.ph" + j[0].src, host: "Telegraph", expiry: null };
+    throw Error("Telegraph 回應異常");
+  } catch (e1) {
+    const fd = new FormData(); fd.append("file", blob, name);
+    const r = await fetch("https://tmpfiles.org/api/v1/upload", { method: "POST", body: fd });
+    const j = await r.json();
+    const page = j && j.data && j.data.url;
+    if (r.ok && page)
+      return { url: page.replace("tmpfiles.org/", "tmpfiles.org/dl/"),
+               host: "tmpfiles（備援）", expiry: "約 60 分鐘後失效，請盡快分享" };
+    throw Error("自動上傳失敗（" + e1.message + "）。可改用進階區手動上傳到自己的 GitHub。");
+  }
+}
+$("download").addEventListener("click", () => {
+  if (!curBlob) return;
   const a = document.createElement("a");
-  a.href = objUrl; a.download = name; a.textContent = "下載合成 JPG（" + name + "）";
-  $("makeOut").appendChild(a);
-  $("makeOut").appendChild(document.createTextNode(
-    "；LINE 內若無法下載，長按下方預覽圖存圖。"));
-  const prev = new Image(); prev.src = objUrl; prev.style.width = "100%";
-  $("makeOut").appendChild(prev);
-  // 自我驗證：合成圖重新辨識，確認每個 QR 解得回來
-  await prev.decode();
-  const found = await decodeAll(prev);
-  const okUrls = entries.filter(e => found.some(f => f.payload === e.url));
-  countEvent("make-dm");
-  $("status").textContent =
-    `合成完成，自我驗證：${okUrls.length}/${entries.length} 個 QR 可辨識。` +
-    (okUrls.length < entries.length
-      ? "\n⚠ 有 QR 解不出來，請放大 QR 或縮短連結後再合成。" : "") +
-    "\n下一步：下載 JPG，上傳到 qrlink-liff 倉庫（檔名保持 " + name +
-    "），回第 1 步按「等待上線」即可分享。";
-  $("imageUrl").value = "https://dingder8461.github.io/qrlink-liff/" + name;
-  $("uploadHelp").style.display = "block";
+  a.href = URL.createObjectURL(curBlob); a.download = "qrlink-dm.jpg"; a.click();
 });
-
-// 轉傳入口：?img= 帶入圖片網址自動辨識，接收者按分享即可轉傳
+$("share").addEventListener("click", async () => {
+  $("share").disabled = true;
+  try {
+    let url = curUrl, objects = curObjects, W = curImg.naturalWidth, H = curImg.naturalHeight;
+    if (!url) {  // 本機選圖：合成/去 EXIF → 自我驗證 → 同意後自動上傳
+      if (!$("consent").checked) {
+        setStatus("分享前請先勾選同意上傳到公開網址（黃色框），或用進階區手動上傳到自己的 GitHub。");
+        document.querySelector(".consent").scrollIntoView({ behavior: "smooth" });
+        return;
+      }
+      setStatus("處理圖片中…");
+      const fin = await renderFinalBlob();
+      curBlob = fin.blob; W = fin.width; H = fin.height;
+      $("download").style.display = "inline-block";
+      const prev = new Image(); prev.src = URL.createObjectURL(fin.blob);
+      await prev.decode();
+      objects = await decodeAll(prev);
+      const want = fin.entries.map(e => e.url);
+      const missing = want.filter(u => !objects.some(o => o.payload === u));
+      if (!objects.length || missing.length) {
+        setStatus("⚠ 合成後 QR 辨識不完整（" + objects.length + " 碼），請放大 QR 或縮短連結再分享。");
+        return;
+      }
+      if (fin.entries.length) countEvent("make-dm");
+      setStatus("上傳到公開網址中…");
+      const up = await uploadPublic(fin.blob);
+      url = up.url; curUrl = url;
+      countEvent("auto-upload-ok");
+      setStatus("已上傳（" + up.host + (up.expiry ? "，" + up.expiry : "") + "），開啟分享選單…");
+    }
+    message = buildFlexMessage({ imageUrl: url, width: W, height: H, objects,
+      shareUrl: "https://liff.line.me/" + LIFF_ID + "?v=" + PAGE_VERSION +
+                "&img=" + encodeURIComponent(url) });
+    const status = await shareFlex(liff, message);
+    if (status === "success") countEvent("share-ok");
+    setStatus($("status").textContent + "\n分享結果：" + status);
+  } catch (e) {
+    countEvent("auto-upload-fail");
+    setStatus("分享失敗：" + e.message);
+  } finally { refreshShare(); }
+});
 const preset = new URLSearchParams(location.search).get("img");
 if (preset) { autoShare = true; $("imageUrl").value = preset; $("load").click(); }
 </script></body></html>
