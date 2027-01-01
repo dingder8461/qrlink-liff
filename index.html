@@ -58,8 +58,8 @@ Cloudinary 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 �
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script src="prototype/qrlink-core.js?v=19"></script>
-<script src="liff/flex-builder.js?v=19"></script>
+<script src="prototype/qrlink-core.js?v=20"></script>
+<script src="liff/flex-builder.js?v=20"></script>
 <script>const improve=(()=>{
 "use strict";
 // 只試最小面積的一個角度。同面積時選較接近零度者。
@@ -606,7 +606,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.9";
+const PAGE_VERSION = "2027-01-01.10";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -916,7 +916,7 @@ async function renderFinalBlob() {
   const entries = needsQr() ? qrEntries.filter(e => e.url).map(e => ({ ...e })) : [];
   for (const e of entries)
     if (!/^https?:\/\//.test(e.url)) e.url = "https://" + e.url.trim();
-  let maxSide = 2048, quality = 0.92, blob = null, canvas = null;
+  let maxSide = 1600, quality = 0.85, blob = null, canvas = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     const scale = Math.min(1, maxSide / Math.max(curImg.naturalWidth, curImg.naturalHeight));
     const W = Math.round(curImg.naturalWidth*scale), H = Math.round(curImg.naturalHeight*scale);
@@ -995,7 +995,7 @@ function makeTx() {
     consent: () => $("consent").checked &&
       (uploadService === "cloudinary" || $("backupConsent").checked),
     prepare: async () => {
-      setStatus("處理圖片中…");
+      setStatus("處理圖片中…（合成＋驗證 QR）");
       const fin = await renderFinalBlob();
       curBlob = fin.blob; $("download").style.display = "inline-block";
       const prev = new Image(); prev.src = URL.createObjectURL(fin.blob);
