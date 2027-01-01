@@ -30,11 +30,11 @@ button{font-size:16px;padding:9px 14px;margin:4px;border-radius:9px}
 </div>
 <pre id="status">選圖後會自動辨識。</pre>
 <div class="consent"><label><input type="checkbox" id="consent">
-我同意分享時把這張圖上傳到<b>公開網址</b>（免費托管 Telegraph）：
+我同意分享時把這張圖上傳到<b>公開網址</b>（免費托管 Cloudinary，你自己的帳號，可刪除）：
 任何人拿到連結都能看、<b>上傳後無法刪除，已送出的上傳無法取回</b>（中途撤回同意也一樣）。
 敏感或私人圖片請不要用。上傳前會重新編碼去除照片定位等 EXIF 資訊。</label>
 <label id="backupConsentWrap" style="display:none"><input type="checkbox" id="backupConsent">
-Telegraph 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 分鐘失效，同樣公開且無法取回），再按一次分享。</label></div>
+Cloudinary 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 分鐘失效，同樣公開），再按一次分享。</label></div>
 <button id="share" class="big" disabled>分享到 LINE</button>
 
 <details><summary>進階功能（平常不用）</summary>
@@ -606,12 +606,12 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.6";
+const PAGE_VERSION = "2027-01-01.7";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
 let curImg = null, curObjects = [], curUrl = null, curBlob = null, published = "";
-let generation = 0, uploadService = "telegraph";
+let generation = 0, uploadService = "cloudinary";
 function invalidateTx() { generation++; if (window.__tx) window.__tx.invalidate(); }
 const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
 const PRESETS = { "右下": [0.68, 0.68], "左下": [0.04, 0.68], "右上": [0.68, 0.04],
@@ -642,7 +642,7 @@ function revokeConsent() {
 function clearImageState() {
   curImg = null; curObjects = []; curUrl = null; curBlob = null;
   message = null; published = ""; autoShare = false;
-  uploadService = "telegraph"; $("backupConsentWrap").style.display = "none";
+  uploadService = "cloudinary"; $("backupConsentWrap").style.display = "none";
   $("wrap").innerHTML = ""; $("addQrArea").style.display = "none";
   $("download").style.display = "none";
   revokeConsent(); refreshShare();
@@ -848,7 +848,7 @@ function refreshShare() {
 async function setImage(img, url) {
   revokeConsent(); const gen = generation;
   curImg = img; curUrl = url || null; curBlob = null; message = null; published = url || "";
-  uploadService = "telegraph"; $("backupConsentWrap").style.display = "none";
+  uploadService = "cloudinary"; $("backupConsentWrap").style.display = "none";
   $("backupConsent").checked = false;
   $("wrap").innerHTML = ""; $("wrap").appendChild(img);
   setStatus("辨識中…");
@@ -948,12 +948,13 @@ async function renderFinalBlob() {
 async function uploadOne(blob, service, signal) {
   const name = "qrlink-dm-" + Date.now() + ".jpg";
   const fd = new FormData(); fd.append("file", blob, name);
-  if (service === "telegraph") {
-    const r = await fetch("https://telegra.ph/upload", { method: "POST", body: fd, signal });
+  if (service === "cloudinary") {
+    fd.append("upload_preset", "qrlink");
+    const r = await fetch("https://api.cloudinary.com/v1_1/ba3uxoju/image/upload",
+      { method: "POST", body: fd, signal });
     const j = await r.json();
-    if (r.ok && Array.isArray(j) && j[0] && j[0].src)
-      return { url: "https://telegra.ph" + j[0].src, host: "Telegraph" };
-    throw Error("Telegraph 回應異常");
+    if (r.ok && j.secure_url) return { url: j.secure_url, host: "Cloudinary" };
+    throw Error("Cloudinary 回應異常");
   }
   const r = await fetch("https://tmpfiles.org/api/v1/upload", { method: "POST", body: fd, signal });
   const j = await r.json();
@@ -992,7 +993,7 @@ let tx = null;
 function makeTx() {
   tx = shareTransaction({
     consent: () => $("consent").checked &&
-      (uploadService === "telegraph" || $("backupConsent").checked),
+      (uploadService === "cloudinary" || $("backupConsent").checked),
     prepare: async () => {
       setStatus("處理圖片中…");
       const fin = await renderFinalBlob();
@@ -1050,7 +1051,7 @@ $("share").addEventListener("click", async () => {
     return;
   }
   if (!$("consent").checked ||
-      (uploadService !== "telegraph" && !$("backupConsent").checked)) {
+      (uploadService !== "cloudinary" && !$("backupConsent").checked)) {
     setStatus("分享前請先勾選同意上傳到公開網址（黃色框），或用進階區手動上傳到自己的 GitHub。");
     document.querySelector(".consent").scrollIntoView({ behavior: "smooth" });
     return;
@@ -1067,10 +1068,10 @@ $("share").addEventListener("click", async () => {
     else setStatus($("status").textContent + "\n分享結果：" + result);
   } catch (e) {
     countEvent("auto-upload-fail");
-    if (uploadService === "telegraph") {
+    if (uploadService === "cloudinary") {
       uploadService = "tmpfiles"; revokeConsent();
       $("backupConsentWrap").style.display = "block";
-      setStatus("Telegraph 上傳失敗（" + e.message + "）。不會自動改投備援站：" +
+      setStatus("Cloudinary 上傳失敗（" + e.message + "）。不會自動改投備援站：" +
         "換站須重新同意：請勾選黃色框內兩個同意後，再按一次分享（會重新上傳）。");
     } else setStatus("分享失敗：" + e.message);
   } finally { refreshShare(); }
