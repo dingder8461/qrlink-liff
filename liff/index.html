@@ -30,9 +30,11 @@ button{font-size:16px;padding:9px 14px;margin:4px;border-radius:9px}
 </div>
 <pre id="status">選圖後會自動辨識。</pre>
 <div class="consent"><label><input type="checkbox" id="consent">
-我同意分享時把這張圖上傳到<b>公開網址</b>（免費托管 Telegraph，備援 tmpfiles 約 60 分鐘失效）：
-任何人拿到連結都能看、<b>上傳後無法刪除</b>。敏感或私人圖片請不要用。
-上傳前會重新編碼去除照片定位等 EXIF 資訊。</label></div>
+我同意分享時把這張圖上傳到<b>公開網址</b>（免費托管 Telegraph）：
+任何人拿到連結都能看、<b>上傳後無法刪除，已送出的上傳無法取回</b>（中途撤回同意也一樣）。
+敏感或私人圖片請不要用。上傳前會重新編碼去除照片定位等 EXIF 資訊。</label>
+<label id="backupConsentWrap" style="display:none"><input type="checkbox" id="backupConsent">
+Telegraph 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 分鐘失效，同樣公開且無法取回），再按一次分享。</label></div>
 <button id="share" class="big" disabled>分享到 LINE</button>
 
 <details><summary>進階功能（平常不用）</summary>
@@ -58,13 +60,559 @@ button{font-size:16px;padding:9px 14px;margin:4px;border-radius:9px}
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="../prototype/qrlink-core.js"></script>
 <script src="flex-builder.js"></script>
+<script>const improve=(()=>{
+"use strict";
+// 只試最小面積的一個角度。同面積時選較接近零度者。
+function estimate({width:w,height:h,data},limit=45){
+  const points=[];
+  for(let y=0;y<h;y+=3)for(let x=0;x<w;x+=3){
+    const i=4*(y*w+x);
+    if(data[i+3]>127&&data[i]+data[i+1]+data[i+2]<360)points.push(x-w/2,y-h/2);
+  }
+  let angle=0,best=Infinity;
+  if(!points.length)return 0;
+  for(let a=-limit;a<=limit;a++){
+    const c=Math.cos(a*Math.PI/180),s=Math.sin(a*Math.PI/180);
+    let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+    for(let i=0;i<points.length;i+=2){
+      const u=c*points[i]-s*points[i+1],v=s*points[i]+c*points[i+1];
+      l=Math.min(l,u);r=Math.max(r,u);t=Math.min(t,v);b=Math.max(b,v);
+    }
+    const area=(r-l)*(b-t);
+    if(area<best-1e-6 || (Math.abs(area-best)<1e-6 && Math.abs(a)<Math.abs(angle))){
+      angle=a;best=area;
+    }
+  }
+  return Math.abs(angle)<3?0:angle;
+}
+
+function transform(w,h,angle){
+  const c=Math.cos(angle*Math.PI/180),s=Math.sin(angle*Math.PI/180);
+  const rw=w*c+h*Math.abs(s),rh=h*c+w*Math.abs(s);
+  const scale=Math.min(1,1600/Math.max(rw,rh));
+  const W=Math.min(1600,Math.ceil(rw*scale)),H=Math.min(1600,Math.ceil(rh*scale));
+  function back([x,y]){
+    return [w/2+(c*(x-W/2)+s*(y-H/2))/scale,
+            h/2+(-s*(x-W/2)+c*(y-H/2))/scale];
+  }
+  return {W,H,angle,scale,back};
+}
+
+function rotated(bitmap,plan){
+  const {W,H,back}=plan,{width:w,height:h,data}=bitmap;
+  const pixels=new Uint8ClampedArray(W*H*4).fill(255);
+  const src=new Uint32Array(data.buffer,data.byteOffset,w*h),dest=new Uint32Array(pixels.buffer);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const [u,v]=back([x+.5,y+.5]);
+    if(u>=0&&u<w&&v>=0&&v<h)dest[y*W+x]=src[Math.floor(v)*w+Math.floor(u)];
+  }
+  return {width:W,height:H,data:pixels};
+}
+
+function append(found,hit,map,overlap){
+  const corners=hit.corners.map(map);
+  const xs=corners.map(p=>p[0]),ys=corners.map(p=>p[1]);
+  const box=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+  const same=found.filter(f=>overlap(f.box,box)>.5);
+  if(same.some(f=>f.payload!==hit.payload))throw Error("重疊位置讀到不同網址");
+  if(!same.length&&found.length<12)found.push({payload:hit.payload,box,corners});
+}
+
+// 以較密集的投影分出候選區。文字行可能填滿空白，故只作補救，不提前返回。
+function dense(bitmap,jsqr){
+  const {width:w,height:h,data}=bitmap;
+  const xs=new Uint16Array(w),ys=new Uint16Array(h);
+  for(let y=0,i=0;y<h;y++)for(let x=0;x<w;x++,i+=4){
+    if(data[i+3]>127&&data[i]+data[i+1]+data[i+2]<360){xs[x]++;ys[y]++;}
+  }
+  function groups(axis,threshold){
+    const result=[];
+    let l=-1,r=-1;
+    for(let i=0;i<axis.length;i++){
+      if(axis[i]<threshold)continue;
+      if(l<0||i-r>12){
+        if(r-l>=32)result.push([l,r+1]);
+        l=i;
+      }
+      r=i;
+    }
+    if(r-l>=32)result.push([l,r+1]);
+    return result;
+  }
+  const cols=groups(xs,h*.08),rows=groups(ys,w*.08),hits=[];
+  if(cols.length*rows.length>12)return hits;
+  for(const [l,r] of cols)for(const [t,b] of rows){
+    if(Math.max(r-l,b-t)>1.4*Math.min(r-l,b-t))continue;
+    const pad=Math.ceil(Math.min(r-l,b-t)*.04);
+    const W=r-l+2*pad,H=b-t+2*pad;
+    const region=new Uint8ClampedArray(W*H*4).fill(255);
+    for(let y=t;y<b;y++)region.set(data.subarray(4*(y*w+l),4*(y*w+r)),4*((y-t+pad)*W+pad));
+    const code=jsqr(region,W,H);
+    if(!code)continue;
+    const c=code.location;
+    const corners=[c.topLeftCorner,c.topRightCorner,c.bottomRightCorner,c.bottomLeftCorner]
+      .map(p=>[p.x+l-pad,p.y+t-pad]);
+    hits.push({payload:code.data,corners});
+  }
+  return hits;
+}
+
+function recover006(bitmap,decode,adapt,iou,jsqr,fastPath){
+  const {width:W,height:H}=bitmap;
+  const angle=estimate(bitmap);
+  const plan=transform(W,H,angle);
+  if(angle&&fastPath){
+    const hits=fastPath(plan);
+    if(hits)return {W,H,angle,found:hits,fast:true};
+  }
+  const found=decode(adapt(bitmap)).found.slice();
+  if(!angle||found.length>=12)return {W,H,angle,found};
+  const retry=rotated(bitmap,plan);
+  for(const hit of decode(adapt(retry)).found)append(found,hit,plan.back,iou);
+  for(const hit of dense(retry,jsqr))append(found,hit,plan.back,iou);
+  return {W,H,angle,found};
+}
+if(typeof module!=="undefined")module.exports={estimate,transform,rotated,dense,recover006};
+
+"use strict";
+// 文字、框線和 QR 都會投影到軸上。比較相隔六像素的投影差，
+// 讓重複排列的模組邊緣也能參與估角，避免只依賴最外層像素。
+function texture({width:w,height:h,data},primary){
+  const points=[];
+  for(let y=1;y<h;y+=2)for(let x=1;x<w;x+=2){
+    const i=4*(y*w+x);
+    if(data[i+3]>127&&data[i]+data[i+1]+data[i+2]<360)points.push(x-w/2,y-h/2);
+  }
+  if(points.length<200)return {angle:0,ratio:0};
+  const offset=Math.ceil(Math.hypot(w,h)/2)+4;
+  const xbin=new Float64Array(2*offset),ybin=new Float64Array(2*offset);
+  const scores=[];
+  for(let a=-45;a<45;a++){
+    xbin.fill(0);ybin.fill(0);
+    const c=Math.cos(a*Math.PI/180),s=Math.sin(a*Math.PI/180);
+    for(let i=0;i<points.length;i+=2){
+      const x=points[i],y=points[i+1];
+      // 分攤至相鄰兩格，避免軸向與對角取樣格線主導分數。
+      const u=(c*x-s*y+offset)/3,v=(s*x+c*y+offset)/3;
+      const l=Math.floor(u),t=Math.floor(v);
+      xbin[l]+=1-(u-l);xbin[l+1]+=u-l;
+      ybin[t]+=1-(v-t);ybin[t+1]+=v-t;
+    }
+    let score=0;
+    for(let i=2;i<xbin.length;i++){
+      score+=(xbin[i]-xbin[i-2])**2+(ybin[i]-ybin[i-2])**2;
+    }
+    scores.push({angle:a,score});
+  }
+  scores.sort((a,b)=>b.score-a.score);
+  const next=scores.find(({angle})=>{
+    const gap=Math.abs(angle-primary);
+    return gap>6&&gap<84;
+  });
+  return {angle:next.angle,ratio:next.score/Math.max(1,scores[45].score)};
+}
+
+// 原圖與第一角已完成。僅在有獨立投影峰時追加一次，保留原本的框與衝突檢查。
+function supplement(bitmap,result,decode,adapt,iou,jsqr,{transform,rotated,dense,append}){
+  if(result.fast||result.found.length>=12)return result;
+  const peak=result.peak=texture(bitmap,result.angle);
+  if(peak.ratio<4||Math.abs(peak.angle)<3)return result;
+  result.second=peak.angle;
+  const plan=transform(bitmap.width,bitmap.height,peak.angle);
+  const retry=rotated(bitmap,plan);
+  const add=hit=>append(result.found,hit,plan.back,iou);
+  for(const hit of dense(retry,jsqr))add(hit);
+  for(const hit of decode(adapt(retry)).found)add(hit);
+  return result;
+}
+if(typeof module!=="undefined")module.exports={texture,supplement};
+
+"use strict";
+// 找水平和垂直都符合 1:1:3:1:1 的定位圖案。稽核時保留實際取樣座標。
+function finderCrop(img,jsqr){
+  const {width:w,height:h,data}=img;
+  const black=(x,y)=>data[(y*w+x)*4]<128;
+  const groups=[];
+  function runs(size,dark,visit){
+    const starts=[];
+    for(let x=0;x<=size;x++){
+      if(x<size&&x>0&&dark(x)===dark(x-1))continue;
+      starts.push(x);
+      if(starts.length<6||!dark(x-1))continue;
+      const [a,b,c,d,e,f]=starts.slice(-6);
+      const unit=(f-a)/7;
+      if(unit<2||Math.abs(d-c-3*unit)>unit)continue;
+      if([b-a,c-b,e-d,f-e].some(n=>Math.abs(n-unit)>.55*unit))continue;
+      visit((c+d)/2,unit);
+    }
+  }
+  for(let y=0;y<h;y+=2){
+    runs(w,x=>black(x,y),(cx,unit)=>{
+      const x=Math.floor(cx);
+      runs(h,j=>black(x,j),(cy,v)=>{
+        if(Math.abs(cy-y)>1.5*unit||Math.abs(unit-v)>.33*unit)return;
+        const p=groups.find(o=>Math.hypot(o.x-cx,o.y-cy)<unit);
+        if(p){
+          p.x+=(cx-p.x)/(p.n+1);p.y+=(cy-p.y)/(p.n+1);p.n++;
+        }else groups.push({x:cx,y:cy,unit:(unit+v)/2,n:1});
+      });
+    });
+  }
+  const marks=groups.filter(p=>p.n>=2).sort((a,b)=>b.n-a.n).slice(0,10);
+  let best;
+  for(const a of marks)for(const b of marks)for(const c of marks){
+    const u=(a.unit+b.unit+c.unit)/3;
+    const dx=b.x-a.x,dy=c.y-a.y;
+    if(Math.min(Math.abs(dx),Math.abs(dy))<12*u||Math.abs(b.y-a.y)>u||Math.abs(c.x-a.x)>u)continue;
+    if(Math.abs(Math.abs(dx)-Math.abs(dy))>u)continue;
+    const score=a.n+b.n+c.n;
+    if(!best||score>best.score)best={a,b,c,dx,dy,u,score};
+  }
+  if(!best)return null;
+  const {a,b,c,dx,dy,u}=best;
+  const modules=21+4*Math.round(((Math.abs(dx)+Math.abs(dy))/(2*u)-14)/4);
+  if(modules<21||modules>177)return null;
+  const sx=Math.abs(dx)/(modules-7),sy=Math.abs(dy)/(modules-7);
+  const left=Math.min(a.x,b.x)-3.5*sx,top=Math.min(a.y,c.y)-3.5*sy;
+  if(left<0||top<0||left+sx*modules>w||top+sy*modules>h)return null;
+  // 每個模組只讀取影像中的中心色。保留遮擋內容，交給 jsQR 判定。
+  const n=5*(modules+8),pixels=new Uint8ClampedArray(n*n*4).fill(255);
+  for(let y=0;y<modules;y++)for(let x=0;x<modules;x++){
+    if(!black(Math.floor(left+(x+.5)*sx),Math.floor(top+(y+.5)*sy)))continue;
+    for(let i=0;i<5;i++)for(let j=0;j<5;j++){
+      const k=4*((20+5*y+j)*n+20+5*x+i);
+      pixels[k]=pixels[k+1]=pixels[k+2]=0;
+    }
+  }
+  const code=jsqr(pixels,n,n,{inversionAttempts:"dontInvert"});
+  if(!code)return null;
+  const right=left+modules*sx,bottom=top+modules*sy;
+  return {payload:code.data,corners:[[left,top],[right,top],[right,bottom],[left,bottom]]};
+}
+// 在各個象限獨立找方向。暗色遮罩僅用於重試，不修改呈現給使用者的原圖。
+function rescue(bitmap,result,jsqr,iou,{texture,transform,rotated,append}){
+  const {width:w,height:h,data}=bitmap;
+  const details=result.tiles=[];
+  if(result.fast||result.found.length>=12||Math.min(w,h)<100)return;
+  for(const sideY of [0,1])for(const sideX of [0,1]){
+    const cx=w*(sideX ? .7 : .3),cy=h*(sideY ? .7 : .3);
+    if(result.found.some(({box:[l,t,r,b]})=>cx>=l&&cx<=r&&cy>=t&&cy<=b))continue;
+    const x0=sideX?Math.floor(w*.4):0,y0=sideY?Math.floor(h*.4):0;
+    const W=Math.ceil(w*.6),H=Math.ceil(h*.6);
+    const buf=new Uint8ClampedArray(W*H*4).fill(255);
+    let black=0;
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      const i=((y0+y)*w+x0+x)*4;
+      if(data[i+3]<128||data[i]+data[i+1]+data[i+2]>=180)continue;
+      const k=(y*W+x)*4;
+      buf[k]=buf[k+1]=buf[k+2]=0;
+      black++;
+    }
+    if(black<W*H*.025)continue;
+    const tile={width:W,height:H,data:buf};
+    const peak=texture(tile,0);
+    const angle=peak.ratio>=2?peak.angle:0;
+    const plan=transform(W,H,angle);
+    const retry=angle?rotated(tile,plan):tile;
+    const hit=finderCrop(retry,jsqr);
+    details.push({sideX,sideY,angle,ratio:peak.ratio,decoded:!!hit});
+    if(!hit)continue;
+    const corners=hit.corners.map(plan.back).map(([x,y])=>[x+x0,y+y0]);
+    if(corners.some(([x,y])=>x<0||x>w||y<0||y>h))continue;
+    append(result.found,{payload:hit.payload,corners},p=>p,iou);
+  }
+}
+if(typeof module!=="undefined")module.exports={rescue};
+
+"use strict";
+// 從偵測副本排除已解碼四邊形。保留外接矩形內但實際在斜碼之外的像素。
+function remaining({width:w,height:h,data},found){
+  const mask=new Uint8Array(w*h);
+  for(let i=0,k=0;i<mask.length;i++,k+=4)
+    mask[i]=data[k+3]>127&&data[k]+data[k+1]+data[k+2]<360?1:0;
+  for(const {corners,box:[l,t,r,b]} of found){
+    for(let y=Math.max(0,Math.floor(t)-2);y<Math.min(h,b+2);y++){
+      for(let x=Math.max(0,Math.floor(l)-2);x<Math.min(w,r+2);x++){
+        if(!mask[y*w+x])continue;
+        let pos=false,neg=false;
+        for(let k=0;k<4;k++){
+          const [u,v]=corners[k],[s,z]=corners[(k+1)%4];
+          const cross=(s-u)*(y+.5-v)-(z-v)*(x+.5-u);
+          const pad=2*(Math.abs(s-u)+Math.abs(z-v));
+          if(cross>pad)pos=true;
+          if(cross < -pad)neg=true;
+        }
+        if(!pos||!neg)mask[y*w+x]=0;
+      }
+    }
+  }
+  return mask;
+}
+
+function regions(mask,w,h){
+  const step=Math.max(4,Math.ceil(Math.min(w,h)/160));
+  const W=Math.ceil(w/step),H=Math.ceil(h/step);
+  const cells=new Int32Array(W*H),out=[];
+  for(let y=0;y<h;y++){
+    const row=Math.floor(y/step)*W;
+    for(let x=0;x<w;x++)if(mask[y*w+x])cells[row+Math.floor(x/step)]++;
+  }
+  const limit=Math.max(2,Math.floor(step*step*.08));
+  for(let i=0;i<cells.length;i++){
+    if(cells[i]<limit)continue;
+    const q=[i];let mass=cells[i],l=W,t=H,r=0,b=0;
+    cells[i]=0;
+    for(let j=0;j<q.length;j++){
+      const x=q[j]%W,y=Math.floor(q[j]/W);
+      l=Math.min(l,x);r=Math.max(r,x+1);t=Math.min(t,y);b=Math.max(b,y+1);
+      for(let v=Math.max(0,y-2);v<=Math.min(H-1,y+2);v++)
+        for(let u=Math.max(0,x-2);u<=Math.min(W-1,x+2);u++){
+          const k=v*W+u;
+          if(cells[k]>=limit){mass+=cells[k];cells[k]=0;q.push(k);}
+        }
+    }
+    const dx=(r-l)*step,dy=(b-t)*step;
+    if(Math.min(dx,dy)<48||Math.max(dx,dy)>1.5*Math.min(dx,dy)||
+       mass<dx*dy*.12||mass>dx*dy*.75)continue;
+    out.push({x:l*step,y:t*step,width:dx,height:dy,mass});
+  }
+  return out.sort((a,b)=>b.mass-a.mass).slice(0,6);
+}
+
+function recoverRemaining(bitmap,result,jsqr,iou,ops,centerOnly=false){
+  const {width:w,height:h}=bitmap;
+  const attempts=result.attempts=[];
+  if(result.found.length>=12)return;
+  const mask=remaining(bitmap,result.found);
+  const boxes=centerOnly?[{x:Math.floor(w*.27),y:Math.floor(h*.27),
+    width:Math.ceil(w*.46),height:Math.ceil(h*.46)}]:regions(mask,w,h);
+  for(const box of boxes){
+    if(result.found.length>=12)break;
+    const pad=Math.ceil(.08*Math.min(box.width,box.height));
+    const x0=box.x-pad,y0=box.y-pad,width=box.width+2*pad,height=box.height+2*pad;
+    const data=new Uint8ClampedArray(width*height*4).fill(255);
+    for(let y=Math.max(0,y0);y<Math.min(h,y0+height);y++)
+      for(let x=Math.max(0,x0);x<Math.min(w,x0+width);x++){
+        if(!mask[y*w+x])continue;
+        const i=((y-y0)*width+x-x0)*4;
+        data[i]=data[i+1]=data[i+2]=0;
+      }
+    const tile={width,height,data};
+    const peak=ops.texture(tile,0);
+    const angle=peak.ratio>=1.8?peak.angle:0;
+    const plan=ops.transform(width,height,angle);
+    const img=angle?ops.rotated(tile,plan):tile;
+    let hit=ops.finderCrop(img,jsqr);
+    const attempt={box,angle,ratio:peak.ratio,method:"finder",added:false};
+    attempts.push(attempt);
+    if(!hit){
+      attempt.method="jsQR";
+      const code=jsqr(img.data,img.width,img.height,{inversionAttempts:"dontInvert"});
+      if(!code)continue;
+      const c=code.location;
+      hit={payload:code.data,corners:[c.topLeftCorner,c.topRightCorner,c.bottomRightCorner,c.bottomLeftCorner].map(p=>[p.x,p.y])};
+    }
+    const corners=hit.corners.map(plan.back).map(([x,y])=>[x+x0,y+y0]);
+    if(corners.some(([x,y])=>!(x>=0&&x<=w&&y>=0&&y<=h)))continue;
+    const n=result.found.length;
+    ops.append(result.found,{payload:hit.payload,corners},p=>p,iou);
+    attempt.added=result.found.length>n;
+  }
+}
+if(typeof module!=="undefined")module.exports={recoverRemaining};
+
+"use strict";
+// 從旋正後的邊緣投影估格距。兩軸必須同時具有週期，不靠網址或指定碼尺寸。
+function lattice(img,jsqr,records){
+  const {width:w,height:h,data}=img;
+  const size=Math.min(w,h);
+  if(size<90)return null;
+  const dark=(x,y)=>data[(y*w+x)*4]<128;
+  const xs=new Float64Array(w),ys=new Float64Array(h);
+  for(let y=1;y<h;y++)for(let x=1;x<w;x++){
+    const v=dark(x,y);
+    if(dark(x-1,y)!==v)xs[x]++;
+    if(dark(x,y-1)!==v)ys[y]++;
+  }
+  function peak(arr,period){
+    let re=0,im=0,n=0;
+    for(let k=1;k<arr.length;k++){
+      if(!arr[k])continue;
+      const phase=2*Math.PI*k/period;
+      re+=arr[k]*Math.cos(phase); im+=arr[k]*Math.sin(phase); n+=arr[k];
+    }
+    return {power:Math.hypot(re,im)/(n||1),phase:Math.atan2(im,re)/(2*Math.PI)};
+  }
+  let best=.18,grid;
+  for(let cycles=20;cycles<=Math.min(150,size/2.5);cycles+=.125){
+    const pitch=size/cycles,X=peak(xs,pitch),Y=peak(ys,pitch);
+    const score=Math.min(X.power,Y.power);
+    if(score>best){
+      best=score;
+      const center=(length,axis)=>(Math.round(length/2/pitch-axis.phase-.5)+axis.phase+.5)*pitch;
+      grid={pitch,cx:center(w,X),cy:center(h,Y),power:score};
+    }
+  }
+  if(!grid)return null;
+  records.push(grid);
+  // 三組定位圖案連同分隔線只用來評分。保留每個資料格的原始取樣。
+  const {pitch:p,cx,cy}=grid;
+  let fit=.78,choice;
+  for(let m=21;m<=Math.min(177,size/p);m+=4){
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+      const l=cx+(dx-m/2)*p,t=cy+(dy-m/2)*p;
+      if(l<0||t<0||l+m*p>w||t+m*p>h)continue;
+      const cell=(x,y)=>dark(Math.floor(l+(x+.5)*p),Math.floor(t+(y+.5)*p));
+      const corners=[];
+      for(const a of [0,1])for(const b of [0,1]){
+        let ok=0;
+        for(let x=0;x<8;x++)for(let y=0;y<8;y++){
+          const d=Math.max(Math.abs(x-3),Math.abs(y-3));
+          if(cell(a?m-1-x:x,b?m-1-y:y)===(d===3||d<=1))ok++;
+        }
+        corners.push({a,b,ok});
+      }
+      const three=corners.sort((a,b)=>b.ok-a.ok).slice(0,3);
+      const score=three.reduce((s,c)=>s+c.ok,0)/192;
+      if(score>fit&&three[2].ok>=42){fit=score;choice={m,l,t,cell,three};}
+    }
+  }
+  if(!choice)return null;
+  const {m,l,t,cell,three}=choice;
+  Object.assign(grid,{modules:m,fit});
+  const n=(m+8)*5,pixels=new Uint8ClampedArray(n*n*4).fill(255);
+  const paint=(x,y,ink)=>{
+    for(let j=0;j<5;j++)for(let i=0;i<5;i++){
+      const idx=4*((20+y*5+j)*n+20+x*5+i);
+      pixels[idx]=pixels[idx+1]=pixels[idx+2]=ink?0:255;
+    }
+  };
+  for(let y=0;y<m;y++)for(let x=0;x<m;x++)paint(x,y,cell(x,y));
+  let code=jsqr(pixels,n,n,{inversionAttempts:"dontInvert"});
+  grid.repaired=false;
+  if(!code){
+    // 只還原位置固定的定位與分隔圖案。資料、格式、版本與校驗區一律不補。
+    for(const {a,b} of three)for(let x=0;x<8;x++)for(let y=0;y<8;y++){
+      const d=Math.max(Math.abs(x-3),Math.abs(y-3));
+      paint(a?m-1-x:x,b?m-1-y:y,d===3||d<=1);
+    }
+    code=jsqr(pixels,n,n,{inversionAttempts:"dontInvert"});
+    grid.repaired=!!code;
+  }
+  grid.decoded=!!code;
+  if(!code)return null;
+  const r=l+p*m,b=t+p*m;
+  return {payload:code.data,corners:[[l,t],[r,t],[r,b],[l,b]]};
+}
+
+function enhance(bitmap,result,jsqr,iou,ops,remainingPass,useGrid=true){
+  const {width,height,data}=bitmap;
+  const hist=new Uint32Array(256);
+  const tone=i=>Math.round((data[i]+data[i+1]+data[i+2])/3);
+  for(let i=0;i<data.length;i+=4)if(data[i+3]>127)hist[tone(i)]++;
+  const bg=hist.indexOf(Math.max(...hist)),inverse=bg<128;
+  let ink=null;
+  for(let d=24;d<256;d++){
+    const v=bg+(inverse?d:-d);
+    if(hist[v]>=width*height*.004){ink=v;break;}
+  }
+  const trace={bg,ink,inverse,grids:[],attempts:[]};
+  if(result.found.length>=12||ink===null)return trace;
+  const threshold=(bg+ink)/2;
+  const pixels=new Uint8ClampedArray(data.length).fill(255);
+  for(let i=0;i<data.length;i+=4){
+    if(data[i+3]>127&&(inverse?tone(i)>threshold:tone(i)<threshold))
+      pixels[i]=pixels[i+1]=pixels[i+2]=0;
+  }
+  const pass={found:result.found};
+  const finderCrop=(img,qr)=>ops.finderCrop(img,qr)||(useGrid?lattice(img,qr,trace.grids):null);
+  remainingPass({width,height,data:pixels},pass,jsqr,iou,{...ops,finderCrop});
+  trace.attempts=pass.attempts;
+  return trace;
+}
+if(typeof module!=="undefined")module.exports={enhance};
+
+// 與 Muse 的矩形熱區交換像素座標，補掃只處理 jsQR 備援路徑。
+function improveBitmap(data,width,height,objects){
+  function overlap(a,b){
+    const area=r=>(r[2]-r[0])*(r[3]-r[1]);
+    const both=Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*
+      Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+    return both/(area(a)+area(b)-both);
+  }
+  const found=objects.map(({polygon,payload})=>{
+    const corners=polygon.map(([x,y])=>[x*width,y*height]);
+    return {payload,corners,box:[...corners[0],...corners[2]]};
+  });
+  enhance({width,height,data},{found},jsQR,overlap,
+    {transform,rotated,texture,append,finderCrop},recoverRemaining);
+  return found.map(({payload,box:[l,t,r,b]})=>{
+    // 旋轉正方形的外框最寬可達內接正方形的兩倍。保留中心一半，避免熱區交疊。
+    const x=(r-l)*.25,y=(b-t)*.25;
+    return {payload,polygon:[
+      [(l+x)/width,(t+y)/height],[(r-x)/width,(t+y)/height],
+      [(r-x)/width,(b-y)/height],[(l+x)/width,(b-y)/height]
+    ],detected:[[l/width,t/height],[r/width,t/height],[r/width,b/height],[l/width,b/height]]};
+  });
+}
+
+return improveBitmap;})();</script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.2";
+// 014 候選交易。呼叫端每次選圖、編輯、撤銷同意都要 invalidate，分享按鈕直接呼叫 send。
+// prepare 回傳重新解碼的像素尺寸、印刷真值、完整框和用於 Flex 的物件。
+// upload 僅代表當次明確同意的一個服務，失敗時不得自行切換供應商。
+function shareTransaction({prepare,upload,build,open,consent,verify}){
+  let generation=0,busy=false,ready=null,controller;
+  function invalidate(){
+    generation++;
+    controller?.abort();
+    ready=null;
+    busy=false;
+  }
+  async function send(){
+    if(busy)return "busy";
+    if(!consent())return "no-consent";
+    const token=generation;
+    const valid=()=>generation===token&&consent();
+    busy=true;
+    try{
+      if(!ready){
+        const data=await prepare();
+        if(!valid())return "cancelled";
+        const {blob,width,height,entries,objects}=data;
+        if(!blob||!blob.size||blob.size>4.5*1024*1024||!entries.length)return "invalid";
+        const raw=objects.map(o=>({...o,polygon:o.detected||o.polygon}));
+        const check=verify(entries,raw);
+        if(check.unexpected||check.matched.length!==entries.length)return "mismatch";
+        // 檢查內容與熱區後才允許對外傳送，最終網址回來會再驗一次。
+        build({imageUrl:"https://example.org/preflight.jpg",width,height,objects});
+        if(!valid())return "cancelled";
+        controller=new AbortController();
+        const response=await upload(blob,controller.signal);
+        if(!valid())return "cancelled";
+        ready=build({imageUrl:response.url,width,height,objects});
+      }
+      if(!valid())return "cancelled";
+      const result=await open(ready);
+      return valid()?result:"cancelled";
+    }finally{
+      if(token===generation){busy=false;controller=null;}
+    }
+  }
+  return {invalidate,send};
+}
+
+</script>
+<script>
+"use strict";
+const PAGE_VERSION = "2027-01-01.3";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
 let curImg = null, curObjects = [], curUrl = null, curBlob = null;
+let generation = 0, uploadService = "telegraph";
+function invalidateTx() { generation++; if (window.__tx) window.__tx.invalidate(); }
 const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
 const PRESETS = { "右下": [0.68, 0.68], "左下": [0.04, 0.68], "右上": [0.68, 0.04],
                   "左上": [0.04, 0.04], "中央": [0.36, 0.36] };
@@ -83,6 +631,7 @@ $("countOpt").addEventListener("change", () =>
 $("consent").checked = localStorage.getItem("qrlink-upload-consent") === "yes";
 $("consent").addEventListener("change", () => {
   localStorage.setItem("qrlink-upload-consent", $("consent").checked ? "yes" : "no");
+  if (!$("consent").checked) invalidateTx();
   refreshShare();
 });
 function remember(url) {
@@ -194,10 +743,10 @@ async function decodeAll(img) {
     const frac = dark / total;
     for (const invert of frac > 0.6 ? [true] : frac < 0.35 ? [false] : [false, true]) {
       scan(rx, ry, rw, rh, invert);
-      if (found.length >= 12) return found;
+      if (found.length > 12) throw Error("超過 12 碼");
     }
   }
-  return found;
+  return improve(src, W, H, found);
 }
 
 function qrMatrix(text) {
@@ -227,14 +776,14 @@ function renderQrList() {
       ${qrEntries.length>1?'<button>移除</button>':""}`;
     const [urlIn, labIn] = d.querySelectorAll("input[type=text]");
     urlIn.value = e.url; labIn.value = e.label;
-    urlIn.addEventListener("input", () => { e.url = urlIn.value.trim(); renderMakePreview(); refreshShare(); });
-    labIn.addEventListener("input", () => { e.label = labIn.value.trim(); renderMakePreview(); });
+    urlIn.addEventListener("input", () => { e.url = urlIn.value.trim(); invalidateTx(); renderMakePreview(); refreshShare(); });
+    labIn.addEventListener("input", () => { e.label = labIn.value.trim(); invalidateTx(); renderMakePreview(); });
     d.querySelector("select").addEventListener("change", ev => {
-      [e.x, e.y] = PRESETS[ev.target.value]; renderMakePreview(); });
+      [e.x, e.y] = PRESETS[ev.target.value]; invalidateTx(); renderMakePreview(); });
     d.querySelector("input[type=range]").addEventListener("input", ev => {
-      e.size = ev.target.value / 100; renderMakePreview(); });
+      e.size = ev.target.value / 100; invalidateTx(); renderMakePreview(); });
     const rm = d.querySelector("button");
-    if (rm) rm.addEventListener("click", () => { qrEntries.splice(i,1); renderQrList(); renderMakePreview(); });
+    if (rm) rm.addEventListener("click", () => { qrEntries.splice(i,1); invalidateTx(); renderQrList(); renderMakePreview(); });
     box.appendChild(d);
   });
 }
@@ -282,10 +831,15 @@ function refreshShare() {
   $("share").disabled = !(ready && liffReady);
 }
 async function setImage(img, url) {
+  invalidateTx(); const gen = generation;
   curImg = img; curUrl = url || null; curBlob = null; message = null;
+  uploadService = "telegraph"; $("backupConsentWrap").style.display = "none";
+  $("backupConsent").checked = false;
   $("wrap").innerHTML = ""; $("wrap").appendChild(img);
   setStatus("辨識中…");
-  curObjects = await decodeAll(img);
+  const objects = await decodeAll(img);
+  if (gen !== generation) return;  // 已換圖，丟棄過期辨識
+  curObjects = objects;
   showHotspots(curObjects);
   $("addQrArea").style.display = needsQr() ? "block" : "none";
   if (curObjects.length) {
@@ -300,11 +854,12 @@ async function setImage(img, url) {
   refreshShare();
 }
 $("file").addEventListener("change", async () => {
-  const f = $("file").files[0]; if (!f) return;
+  const f = $("file").files[0]; $("file").value = ""; if (!f) return;
   const img = new Image(); img.src = URL.createObjectURL(f);
   try { await img.decode(); } catch (e) { setStatus("圖片讀取失敗：" + e.message); return; }
   await setImage(img, null);
 });
+$("imageUrl").addEventListener("input", () => { invalidateTx(); });
 $("load").addEventListener("click", async () => {
   const url = $("imageUrl").value.trim();
   const img = new Image(); img.crossOrigin = "anonymous"; img.src = url;
@@ -363,26 +918,68 @@ async function renderFinalBlob() {
   }
   return { blob, width: canvas.width, height: canvas.height, entries };
 }
-// 免費托管（需使用者勾選同意才呼叫）：Telegraph 主、tmpfiles 備援（約60分鐘失效）
-async function uploadPublic(blob) {
+// 免費托管（單一已同意服務，失敗不自動換站；備援須重新勾選同意）
+async function uploadOne(blob, service, signal) {
   const name = "qrlink-dm-" + Date.now() + ".jpg";
-  try {
-    const fd = new FormData(); fd.append("file", blob, name);
-    const r = await fetch("https://telegra.ph/upload", { method: "POST", body: fd });
+  const fd = new FormData(); fd.append("file", blob, name);
+  if (service === "telegraph") {
+    const r = await fetch("https://telegra.ph/upload", { method: "POST", body: fd, signal });
     const j = await r.json();
     if (r.ok && Array.isArray(j) && j[0] && j[0].src)
-      return { url: "https://telegra.ph" + j[0].src, host: "Telegraph", expiry: null };
+      return { url: "https://telegra.ph" + j[0].src, host: "Telegraph" };
     throw Error("Telegraph 回應異常");
-  } catch (e1) {
-    const fd = new FormData(); fd.append("file", blob, name);
-    const r = await fetch("https://tmpfiles.org/api/v1/upload", { method: "POST", body: fd });
-    const j = await r.json();
-    const page = j && j.data && j.data.url;
-    if (r.ok && page)
-      return { url: page.replace("tmpfiles.org/", "tmpfiles.org/dl/"),
-               host: "tmpfiles（備援）", expiry: "約 60 分鐘後失效，請盡快分享" };
-    throw Error("自動上傳失敗（" + e1.message + "）。可改用進階區手動上傳到自己的 GitHub。");
   }
+  const r = await fetch("https://tmpfiles.org/api/v1/upload", { method: "POST", body: fd, signal });
+  const j = await r.json();
+  const page = j && j.data && j.data.url;
+  if (r.ok && page)
+    return { url: page.replace("tmpfiles.org/", "tmpfiles.org/dl/"),
+             host: "tmpfiles（備援，約 60 分鐘失效）" };
+  throw Error("備援上傳失敗。可改用進階區手動上傳到自己的 GitHub。");
+}
+// 逐碼唯一配對驗證：預期 entries 與實際辨識 objects 一一對應，多出/缺少即拒絕
+function verifyEntries(entries, objects) {
+  const used = new Set(), matched = [];
+  for (const e of entries) {
+    const i = objects.findIndex((o, j) => !used.has(j) && o.payload === e.url);
+    if (i < 0) return { matched, unexpected: objects.length - used.size };
+    used.add(i); matched.push(objects[i]);
+  }
+  return { matched, unexpected: objects.length - used.size };
+}
+let tx = null;
+function makeTx() {
+  tx = shareTransaction({
+    consent: () => $("consent").checked &&
+      (uploadService === "telegraph" || $("backupConsent").checked),
+    prepare: async () => {
+      setStatus("處理圖片中…");
+      const fin = await renderFinalBlob();
+      curBlob = fin.blob; $("download").style.display = "inline-block";
+      const prev = new Image(); prev.src = URL.createObjectURL(fin.blob);
+      await prev.decode();
+      const objects = await decodeAll(prev);
+      const entries = fin.entries.length ? fin.entries
+        : curObjects.map(o => ({ url: o.payload }));
+      if (fin.entries.length) countEvent("make-dm");
+      return { blob: fin.blob, width: fin.width, height: fin.height, entries, objects };
+    },
+    verify: verifyEntries,
+    build: ({ imageUrl, width, height, objects }) =>
+      buildFlexMessage({ imageUrl, width, height, objects,
+        shareUrl: "https://liff.line.me/" + LIFF_ID + "?v=" + PAGE_VERSION +
+                  "&img=" + encodeURIComponent(imageUrl) }),
+    upload: async (blob, signal) => {
+      setStatus("上傳到公開網址中（" + uploadService + "）…已送出的上傳無法取回。");
+      const up = await uploadOne(blob, uploadService, signal);
+      curUrl = up.url; countEvent("auto-upload-ok");
+      setStatus("已上傳（" + up.host + "），開啟分享選單…");
+      return up;
+    },
+    open: async (msg) => { message = msg; return shareFlex(liff, msg); },
+  });
+  window.__tx = tx;
+  return tx;
 }
 $("download").addEventListener("click", () => {
   if (!curBlob) return;
@@ -390,44 +987,44 @@ $("download").addEventListener("click", () => {
   a.href = URL.createObjectURL(curBlob); a.download = "qrlink-dm.jpg"; a.click();
 });
 $("share").addEventListener("click", async () => {
+  if (curUrl) {  // 已是公開網址（載入/轉傳）：不需上傳，直接分享
+    $("share").disabled = true;
+    try {
+      message = buildFlexMessage({ imageUrl: curUrl, width: curImg.naturalWidth,
+        height: curImg.naturalHeight, objects: curObjects,
+        shareUrl: "https://liff.line.me/" + LIFF_ID + "?v=" + PAGE_VERSION +
+                  "&img=" + encodeURIComponent(curUrl) });
+      const status = await shareFlex(liff, message);
+      if (status === "success") countEvent("share-ok");
+      setStatus($("status").textContent + "\n分享結果：" + status);
+    } catch (e) { setStatus("分享失敗：" + e.message); }
+    finally { refreshShare(); }
+    return;
+  }
+  if (!$("consent").checked ||
+      (uploadService !== "telegraph" && !$("backupConsent").checked)) {
+    setStatus("分享前請先勾選同意上傳到公開網址（黃色框），或用進階區手動上傳到自己的 GitHub。");
+    document.querySelector(".consent").scrollIntoView({ behavior: "smooth" });
+    return;
+  }
+  if (!tx) makeTx();
   $("share").disabled = true;
   try {
-    let url = curUrl, objects = curObjects, W = curImg.naturalWidth, H = curImg.naturalHeight;
-    if (!url) {  // 本機選圖：合成/去 EXIF → 自我驗證 → 同意後自動上傳
-      if (!$("consent").checked) {
-        setStatus("分享前請先勾選同意上傳到公開網址（黃色框），或用進階區手動上傳到自己的 GitHub。");
-        document.querySelector(".consent").scrollIntoView({ behavior: "smooth" });
-        return;
-      }
-      setStatus("處理圖片中…");
-      const fin = await renderFinalBlob();
-      curBlob = fin.blob; W = fin.width; H = fin.height;
-      $("download").style.display = "inline-block";
-      const prev = new Image(); prev.src = URL.createObjectURL(fin.blob);
-      await prev.decode();
-      objects = await decodeAll(prev);
-      const want = fin.entries.map(e => e.url);
-      const missing = want.filter(u => !objects.some(o => o.payload === u));
-      if (!objects.length || missing.length) {
-        setStatus("⚠ 合成後 QR 辨識不完整（" + objects.length + " 碼），請放大 QR 或縮短連結再分享。");
-        return;
-      }
-      if (fin.entries.length) countEvent("make-dm");
-      setStatus("上傳到公開網址中…");
-      const up = await uploadPublic(fin.blob);
-      url = up.url; curUrl = url;
-      countEvent("auto-upload-ok");
-      setStatus("已上傳（" + up.host + (up.expiry ? "，" + up.expiry : "") + "），開啟分享選單…");
-    }
-    message = buildFlexMessage({ imageUrl: url, width: W, height: H, objects,
-      shareUrl: "https://liff.line.me/" + LIFF_ID + "?v=" + PAGE_VERSION +
-                "&img=" + encodeURIComponent(url) });
-    const status = await shareFlex(liff, message);
-    if (status === "success") countEvent("share-ok");
-    setStatus($("status").textContent + "\n分享結果：" + status);
+    const result = await tx.send();
+    if (result === "success") { countEvent("share-ok"); setStatus($("status").textContent + "\n分享結果：success"); }
+    else if (result === "cancelled") setStatus("已取消（換圖或撤回同意）。注意：已送出的上傳無法取回。");
+    else if (result === "mismatch" || result === "invalid")
+      setStatus("⚠ 合成後 QR 驗證不通過，請放大 QR、縮短連結或換圖再分享。");
+    else if (result === "busy") setStatus("處理中，請稍候。");
+    else setStatus($("status").textContent + "\n分享結果：" + result);
   } catch (e) {
     countEvent("auto-upload-fail");
-    setStatus("分享失敗：" + e.message);
+    if (uploadService === "telegraph") {
+      uploadService = "tmpfiles"; invalidateTx();
+      $("backupConsentWrap").style.display = "block";
+      setStatus("Telegraph 上傳失敗（" + e.message + "）。不會自動改投備援站：" +
+        "請勾選黃色框內的備援同意後，再按一次分享（會重新上傳）。");
+    } else setStatus("分享失敗：" + e.message);
   } finally { refreshShare(); }
 });
 const preset = new URLSearchParams(location.search).get("img");
