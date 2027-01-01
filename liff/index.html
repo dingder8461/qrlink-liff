@@ -533,6 +533,43 @@ function enhance(bitmap,result,jsqr,iou,ops,remainingPass,useGrid=true){
 if(typeof module!=="undefined")module.exports={enhance};
 
 // 與 Muse 的矩形熱區交換像素座標，補掃只處理 jsQR 備援路徑。
+// 僅在上一輪完全無碼且剩餘區域疑似有黑色外框時重試一次。
+// data 是 recoverRemaining 建立的局部遮罩副本。原圖與分享用 JPG 維持不變。
+function retryFrame(data,width,height,found,overlap,first){
+  if(first.inverse||found.length||first.attempts?.length!==1)return;
+  const {box}=first.attempts[0];
+  if(box.mass<.45*box.width*box.height||Math.max(box.width,box.height)>800)return;
+  function removeFrame(img,prior){
+    const {data,width:w,height:h}=img;
+    const xs=new Uint32Array(w),ys=new Uint32Array(h);
+    for(let i=0;i<w*h;i++)if(data[4*i]<128){xs[i%w]++;ys[Math.floor(i/w)]++;}
+    const bands=(arr,n)=>{
+      const a=arr.findIndex(v=>v>=.76*n);
+      let b=arr.length-1;
+      while(b>=0&&arr[b]<.76*n)b--;
+      if(a<0||a>.2*arr.length||b<.8*arr.length)return null;
+      let l=a,r=b;
+      while(arr[l+1]>=.76*n)l++;
+      while(arr[r-1]>=.76*n)r--;
+      if(l-a<4||b-r<4||r-l<.5*arr.length)return null;
+      return i=>(i>=a&&i<=l)||(i>=r&&i<=b);
+    };
+    const col=bands(xs,h),row=bands(ys,w);
+    if(!col||!row)throw noFrame;
+    for(let i=0;i<w*h;i++)if(col(i%w)||row(Math.floor(i/w)))
+      data[4*i]=data[4*i+1]=data[4*i+2]=255;
+    return texture(img,prior);
+  }
+  const noFrame=Error("無四邊框");
+  try{
+    const probe=[];
+    enhance({width,height,data},{found:probe},jsQR,overlap,
+      {transform,rotated,texture:removeFrame,append,finderCrop:img=>lattice(img,jsQR,[],.74)},
+      recoverRemaining,false);
+    if(probe.length===1&&/^https:\/\//i.test(probe[0].payload))found.push(probe[0]);
+  }catch(e){if(e!==noFrame)throw e;}
+}
+
 function improveBitmap(data,width,height,objects){
   function overlap(a,b){
     const area=r=>(r[2]-r[0])*(r[3]-r[1]);
@@ -544,8 +581,9 @@ function improveBitmap(data,width,height,objects){
     const corners=polygon.map(([x,y])=>[x*width,y*height]);
     return {payload,corners,box:[...corners[0],...corners[2]]};
   });
-  enhance({width,height,data},{found},jsQR,overlap,
+  const first=enhance({width,height,data},{found},jsQR,overlap,
     {transform,rotated,texture,append,finderCrop},recoverRemaining);
+  retryFrame(data,width,height,found,overlap,first);
   return found.map(({payload,box:[l,t,r,b]})=>{
     // 旋轉正方形的外框最寬可達內接正方形的兩倍。保留中心一半，避免熱區交疊。
     const x=(r-l)*.25,y=(b-t)*.25;
@@ -606,12 +644,12 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.11";
+const PAGE_VERSION = "2027-01-01.12";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
 let curImg = null, curObjects = [], curUrl = null, curBlob = null, published = "";
-let generation = 0, uploadService = "cloudinary";
+let generation = 0, uploadService = "cloudinary", poll = 0;
 function invalidateTx() { generation++; if (window.__tx) window.__tx.invalidate(); }
 const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
 const PRESETS = { "右下": [0.68, 0.68], "左下": [0.04, 0.68], "右上": [0.68, 0.04],
@@ -640,6 +678,7 @@ function revokeConsent() {
 }
 // 換壞檔/載入失敗：清空舊圖狀態，不送舊圖
 function clearImageState() {
+  generation++; poll++;
   curImg = null; curObjects = []; curUrl = null; curBlob = null;
   message = null; published = ""; autoShare = false;
   uploadService = "cloudinary"; $("backupConsentWrap").style.display = "none";
@@ -801,16 +840,30 @@ function renderQrList() {
     box.appendChild(d);
   });
 }
+function qrTarget(raw) {
+  const value = raw.trim()
+  if (!value || /[\s\\\x00-\x1f\x7f]/.test(value)) return null
+  const rest = value.replace(/^https?:\/\//i, '')
+  const authority = rest.split(/[/?#]/)[0]
+  if (!/^[^:@%]+(?::[0-9]+)?$/.test(authority)) return null
+  try {
+    const url = new URL(rest === value ? 'https://' + value : value)
+    const labels = url.hostname.split('.')
+    if (labels.length < 2 || labels.some(x => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(x))) return null
+    if (/^[\d.]+$/.test(url.hostname) && authority.split(':')[0] !== url.hostname) return null
+    return url.href
+  } catch { return null }
+}
 function renderMakePreview() {
   const wrap = $("wrap");
   wrap.querySelectorAll(".qrbox").forEach(n => n.remove());
   if (!curImg) return;
   for (const e of qrEntries) {
-    if (!e.url) continue;
+    const target = qrTarget(e.url); if (!target) continue;
     const d = document.createElement("div"); d.className = "qrbox";
     d.style.cssText = `left:${e.x*100}%;top:${e.y*100}%;width:${e.size*100}%`;
     const cv = document.createElement("canvas");
-    try { drawQrCanvas(cv, e.url, 300); } catch (err) { continue; }
+    try { drawQrCanvas(cv, target, 300); } catch (err) { continue; }
     d.appendChild(cv);
     if (e.label) { const l = document.createElement("div"); l.className = "lab";
       l.textContent = e.label; d.appendChild(l); }
@@ -842,7 +895,8 @@ function showHotspots(objects) {
 function needsQr() { return curImg && curObjects.length === 0; }
 function refreshShare() {
   const ready = curImg && (curObjects.length > 0 ||
-    qrEntries.some(e => /\S+\.\S+/.test(e.url.trim())));
+    (qrEntries.some(e => e.url.trim()) &&
+     qrEntries.every(e => !e.url.trim() || qrTarget(e.url))));
   $("share").disabled = !(ready && liffReady);
 }
 async function setImage(img, url) {
@@ -873,38 +927,51 @@ async function setImage(img, url) {
     renderQrList(); renderMakePreview();
   }
   refreshShare();
+  return gen;
 }
 $("file").addEventListener("change", async () => {
   const f = $("file").files[0]; $("file").value = ""; if (!f) return;
-  clearImageState(); setStatus("正在讀取…");
+  clearImageState(); $("imageUrl").value = ""; const ticket = generation;
+  setStatus("正在讀取…");
   const img = new Image(); img.src = URL.createObjectURL(f);
   try { await img.decode(); }
-  catch (e) { clearImageState(); setStatus("載入失敗，已停用分享。圖片讀取失敗：" + e.message); return; }
-  await setImage(img, null);
+  catch (e) { if (ticket !== generation) return;
+    clearImageState(); setStatus("載入失敗，已停用分享。圖片讀取失敗：" + e.message); return; }
+  if (ticket === generation) await setImage(img, null);
 });
 $("imageUrl").addEventListener("input", () => { clearImageState(); });
-$("load").addEventListener("click", async () => {
+$("load").addEventListener("click", () => loadUrl(false));
+async function loadUrl(forward) {
   const url = $("imageUrl").value.trim();
-  const keepAuto = autoShare; clearImageState(); autoShare = keepAuto; setStatus("正在載入…");
+  clearImageState(); const ticket = generation; autoShare = forward;
+  setStatus("正在載入…");
   const img = new Image(); img.crossOrigin = "anonymous"; img.src = url;
   try { await img.decode(); }
-  catch (e) { clearImageState(); setStatus("載入失敗，已停用分享。圖片載入失敗（網址/CORS）：" + e.message); return; }
-  await setImage(img, url); remember(url);
+  catch (e) { if (ticket !== generation) return;
+    clearImageState(); setStatus("載入失敗，已停用分享。圖片載入失敗（網址/CORS）：" + e.message); return; }
+  if (ticket !== generation) return;
+  const decoded = await setImage(img, url);
+  if (decoded !== generation) return;
+  remember(url);
   if (autoShare && liffReady && curObjects.length) { autoShare = false; $("share").click(); }
-});
+}
 $("waitLive").addEventListener("click", async () => {
+  const ticket = generation, attempt = ++poll;
   const url = $("imageUrl").value.trim();
   setStatus("等待圖片上線（GitHub Pages 約 1 分鐘）…");
   for (let i = 0; i < 40; i++) {
+    if (attempt !== poll || ticket !== generation) return;
     const ok = await new Promise(res => {
       const im = new Image(); im.crossOrigin = "anonymous";
       im.onload = () => res(true); im.onerror = () => res(false);
       im.src = url + "?t=" + Date.now();
     });
-    if (ok) { autoShare = true; $("load").click(); return; }
+    if (attempt !== poll || ticket !== generation) return;
+    if (ok) return loadUrl(true);
     await new Promise(r => setTimeout(r, 3000));
   }
-  setStatus("等待逾時：請確認檔名與上傳是否成功。");
+  if (attempt === poll && ticket === generation)
+    setStatus("等待逾時：請確認檔名與上傳是否成功。");
 });
 $("addQr").addEventListener("click", () => {
   if (qrEntries.length >= 4) { setStatus("最多 4 個 QR。"); return; }
@@ -913,9 +980,9 @@ $("addQr").addEventListener("click", () => {
 });
 // 合成/重新編碼：去除 EXIF、壓到托管上限內；有輸入連結時把 QR 畫進圖
 async function renderFinalBlob() {
-  const entries = needsQr() ? qrEntries.filter(e => e.url).map(e => ({ ...e })) : [];
+  const entries = needsQr() ? qrEntries.filter(e => e.url.trim()).map(e => ({ ...e })) : [];
   for (const e of entries)
-    if (!/^https?:\/\//.test(e.url)) e.url = "https://" + e.url.trim();
+    { e.url = qrTarget(e.url); if (!e.url) throw Error("請檢查新增 QR 的網址"); }
   let maxSide = 1600, quality = 0.85, blob = null, canvas = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     const scale = Math.min(1, maxSide / Math.max(curImg.naturalWidth, curImg.naturalHeight));
@@ -1077,5 +1144,5 @@ $("share").addEventListener("click", async () => {
   } finally { refreshShare(); }
 });
 const preset = new URLSearchParams(location.search).get("img");
-if (preset) { autoShare = true; $("imageUrl").value = preset; $("load").click(); }
+if (preset) { $("imageUrl").value = preset; loadUrl(true); }
 </script></body></html>
