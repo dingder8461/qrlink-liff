@@ -58,8 +58,8 @@ Cloudinary 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 �
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script src="prototype/qrlink-core.js?v=17"></script>
-<script src="liff/flex-builder.js?v=17"></script>
+<script src="prototype/qrlink-core.js?v=18"></script>
+<script src="liff/flex-builder.js?v=18"></script>
 <script>const improve=(()=>{
 "use strict";
 // 只試最小面積的一個角度。同面積時選較接近零度者。
@@ -606,7 +606,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.7";
+const PAGE_VERSION = "2027-01-01.8";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -783,7 +783,7 @@ function renderQrList() {
   qrEntries.forEach((e, i) => {
     const d = document.createElement("div"); d.className = "qrrow";
     d.innerHTML = `<b>QR ${i+1}</b>
-      <input type="text" placeholder="連結網址 https://…" value="">
+      <input type="text" placeholder="連結網址，如 www.example.com" value="">
       <input type="text" placeholder="QR 下方文字（可空白，如：報名）" value="">
       位置 <select>${Object.keys(PRESETS).map(k=>`<option>${k}</option>`).join("")}</select>
       大小 <input type="range" min="12" max="45" value="${Math.round(e.size*100)}">
