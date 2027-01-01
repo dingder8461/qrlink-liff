@@ -606,7 +606,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.4";
+const PAGE_VERSION = "2027-01-01.5";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -842,7 +842,7 @@ function showHotspots(objects) {
 function needsQr() { return curImg && curObjects.length === 0; }
 function refreshShare() {
   const ready = curImg && (curObjects.length > 0 ||
-    qrEntries.some(e => /^https?:\/\//.test(e.url)));
+    qrEntries.some(e => /\S+\.\S+/.test(e.url.trim())));
   $("share").disabled = !(ready && liffReady);
 }
 async function setImage(img, url) {
@@ -915,7 +915,7 @@ $("addQr").addEventListener("click", () => {
 async function renderFinalBlob() {
   const entries = needsQr() ? qrEntries.filter(e => e.url).map(e => ({ ...e })) : [];
   for (const e of entries)
-    if (!/^https?:\/\//.test(e.url)) throw Error("連結要以 https:// 開頭：" + e.url);
+    if (!/^https?:\/\//.test(e.url)) e.url = "https://" + e.url.trim();
   let maxSide = 2048, quality = 0.92, blob = null, canvas = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     const scale = Math.min(1, maxSide / Math.max(curImg.naturalWidth, curImg.naturalHeight));
