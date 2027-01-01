@@ -54,7 +54,7 @@ Cloudinary 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 �
 不記錄你是誰、不記錄圖片與網址內容。
 <label><input type="checkbox" id="countOpt" checked> 允許匿名計數</label></p>
 </details>
-<p class="small">QRLink LIFF 頁面版本 <span id="ver"></span>（替代路線：發送者先用這頁分享，不是原方式傳普通圖片）</p>
+<p class="small">QRLink LIFF 頁面版本 <span id="ver"></span>（替代路線：發送者先用這頁分享，不是原方式傳普通圖片）<br><span id="counts">使用計數載入中…</span></p>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
@@ -728,7 +728,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.14";
+const PAGE_VERSION = "2027-01-01.15";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -739,6 +739,12 @@ const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
 const PRESETS = { "右下": [0.68, 0.68], "左下": [0.04, 0.68], "右上": [0.68, 0.04],
                   "左上": [0.04, 0.04], "中央": [0.36, 0.36] };
 $("ver").textContent = PAGE_VERSION;
+(async () => { const names = [["page-open","開啟"],["share-ok","分享成功"],["forward-open","轉傳"],["make-dm","製作DM"]];
+  const vals = await Promise.all(names.map(async ([k,label]) => {
+    try { const r = await fetch("https://abacus.jasoncameron.dev/get/qrlink-dingder8461/" + k);
+      const j = await r.json(); return label + " " + (j.value ?? 0); }
+    catch (e) { return label + " ?"; } }));
+  $("counts").textContent = "匿名使用計數：" + vals.join("・"); })();
 function setStatus(t) { $("status").textContent = t; }
 function countEvent(name) {
   try {
