@@ -58,8 +58,8 @@ Cloudinary 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 �
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script src="prototype/qrlink-core.js?v=20"></script>
-<script src="liff/flex-builder.js?v=20"></script>
+<script src="prototype/qrlink-core.js?v=21"></script>
+<script src="liff/flex-builder.js?v=21"></script>
 <script>const improve=(()=>{
 "use strict";
 // 只試最小面積的一個角度。同面積時選較接近零度者。
@@ -606,7 +606,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.10";
+const PAGE_VERSION = "2027-01-01.11";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -682,7 +682,7 @@ async function initLiff() {
   liffReady = liff.isApiAvailable("shareTargetPicker");
   if (!liffReady) setStatus($("status").textContent + "\n（shareTargetPicker 不可用，請確認 LIFF 設定）");
   refreshShare();
-  if (autoShare && message && liffReady) { autoShare = false; $("share").click(); }
+  if (autoShare && liffReady && curObjects.length) { autoShare = false; $("share").click(); }
 }
 countEvent(new URLSearchParams(location.search).get("img") ? "forward-open" : "page-open");
 initLiff().catch(e => setStatus($("status").textContent + "\nLIFF 初始化失敗：" + e.message));

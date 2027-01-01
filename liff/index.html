@@ -606,7 +606,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.10";
+const PAGE_VERSION = "2027-01-01.11";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -682,7 +682,7 @@ async function initLiff() {
   liffReady = liff.isApiAvailable("shareTargetPicker");
   if (!liffReady) setStatus($("status").textContent + "\n（shareTargetPicker 不可用，請確認 LIFF 設定）");
   refreshShare();
-  if (autoShare && message && liffReady) { autoShare = false; $("share").click(); }
+  if (autoShare && liffReady && curObjects.length) { autoShare = false; $("share").click(); }
 }
 countEvent(new URLSearchParams(location.search).get("img") ? "forward-open" : "page-open");
 initLiff().catch(e => setStatus($("status").textContent + "\nLIFF 初始化失敗：" + e.message));
