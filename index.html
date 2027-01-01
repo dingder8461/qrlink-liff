@@ -58,8 +58,8 @@ Cloudinary 上傳失敗。我另外同意改用備援托管 tmpfiles（約 60 �
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script src="prototype/qrlink-core.js?v=23"></script>
-<script src="liff/flex-builder.js?v=23"></script>
+<script src="prototype/qrlink-core.js?v=24"></script>
+<script src="liff/flex-builder.js?v=24"></script>
 <script>const improve=(()=>{
 "use strict";
 // 只試最小面積的一個角度。同面積時選較接近零度者。
@@ -728,7 +728,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.13";
+const PAGE_VERSION = "2027-01-01.14";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -1220,12 +1220,8 @@ $("share").addEventListener("click", async () => {
     else setStatus($("status").textContent + "\n分享結果：" + result);
   } catch (e) {
     countEvent("auto-upload-fail");
-    if (uploadService === "cloudinary") {
-      uploadService = "tmpfiles"; revokeConsent();
-      $("backupConsentWrap").style.display = "block";
-      setStatus("Cloudinary 上傳失敗（" + e.message + "）。不會自動改投備援站：" +
-        "換站須重新同意：請勾選黃色框內兩個同意後，再按一次分享（會重新上傳）。");
-    } else setStatus("分享失敗：" + e.message);
+    uploadService = "cloudinary"; $("backupConsentWrap").style.display = "none";
+    setStatus("上傳失敗（" + e.message + "）。請確認網路後再按一次分享，會重新上傳到 Cloudinary。");
   } finally { refreshShare(); }
 });
 const preset = new URLSearchParams(location.search).get("img");
