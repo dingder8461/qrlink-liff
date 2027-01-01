@@ -606,7 +606,7 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.5";
+const PAGE_VERSION = "2027-01-01.6";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
@@ -1017,7 +1017,11 @@ function makeTx() {
       setStatus("上傳到公開網址中（" + uploadService + "）…已送出的上傳無法取回。");
       const up = await uploadOne(blob, uploadService, signal);
       published = up.url; countEvent("auto-upload-ok");
-      setStatus("已上傳（" + up.host + "），開啟分享選單…");
+      setStatus("已上傳（" + up.host + "）：" + up.url + "\n確認圖片可讀取…");
+      await new Promise((res, rej) => { const t = new Image();
+        t.onload = res; t.onerror = () => rej(Error("上傳的圖片讀不到（" + up.url + "），請重試或改手動上傳"));
+        t.src = up.url; setTimeout(() => rej(Error("圖片讀取逾時，請重試")), 15000); });
+      setStatus("圖片確認可讀取，開啟分享選單…\n" + up.url);
       return up;
     },
     open: async (msg) => { message = msg; return shareFlex(liff, msg); },
