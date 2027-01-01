@@ -606,11 +606,11 @@ function shareTransaction({prepare,upload,build,open,consent,verify}){
 </script>
 <script>
 "use strict";
-const PAGE_VERSION = "2027-01-01.3";
+const PAGE_VERSION = "2027-01-01.4";
 const LIFF_ID = "2012733231-kX8Cr44v";
 const $ = id => document.getElementById(id);
 let message = null, liffReady = false, autoShare = false;
-let curImg = null, curObjects = [], curUrl = null, curBlob = null;
+let curImg = null, curObjects = [], curUrl = null, curBlob = null, published = "";
 let generation = 0, uploadService = "telegraph";
 function invalidateTx() { generation++; if (window.__tx) window.__tx.invalidate(); }
 const qrEntries = [{ url: "", label: "", x: 0.68, y: 0.68, size: 0.28 }];
@@ -628,12 +628,25 @@ function countEvent(name) {
 $("countOpt").checked = localStorage.getItem("qrlink-count") !== "off";
 $("countOpt").addEventListener("change", () =>
   localStorage.setItem("qrlink-count", $("countOpt").checked ? "on" : "off"));
-$("consent").checked = localStorage.getItem("qrlink-upload-consent") === "yes";
+$("consent").checked = false;  // 換圖/改稿/換站都要重新同意，不還原舊勾選
 $("consent").addEventListener("change", () => {
-  localStorage.setItem("qrlink-upload-consent", $("consent").checked ? "yes" : "no");
-  if (!$("consent").checked) invalidateTx();
+  if (!$("consent").checked) { invalidateTx(); published = ""; }
   refreshShare();
 });
+// 換圖/改稿/換站：撤銷同意與已備交易，須重新勾選
+function revokeConsent() {
+  $("consent").checked = false; $("backupConsent").checked = false;
+  published = ""; invalidateTx();
+}
+// 換壞檔/載入失敗：清空舊圖狀態，不送舊圖
+function clearImageState() {
+  curImg = null; curObjects = []; curUrl = null; curBlob = null;
+  message = null; published = ""; autoShare = false;
+  uploadService = "telegraph"; $("backupConsentWrap").style.display = "none";
+  $("wrap").innerHTML = ""; $("addQrArea").style.display = "none";
+  $("download").style.display = "none";
+  revokeConsent(); refreshShare();
+}
 function remember(url) {
   try {
     let list = JSON.parse(localStorage.getItem("qrlink-recent") || "[]");
@@ -657,7 +670,8 @@ renderRecent();
 document.querySelectorAll("[data-quick]").forEach(b =>
   b.addEventListener("click", () => { $("imageUrl").value = b.dataset.quick; $("load").click(); }));
 $("copyText").addEventListener("click", async () => {
-  const url = curUrl || $("imageUrl").value.trim();
+  const url = published || curUrl;
+  if (!url) { setStatus("請先完成圖片驗證並取得公開網址。"); return; }
   const text = "點圖上的 QR Code 就能開連結，不用掃描喔！\n" +
     "https://dingder8461.github.io/qrlink-liff/viewer.html?img=" + encodeURIComponent(url);
   try { await navigator.clipboard.writeText(text); setStatus($("status").textContent + "\n分享文案已複製。"); }
@@ -776,14 +790,14 @@ function renderQrList() {
       ${qrEntries.length>1?'<button>移除</button>':""}`;
     const [urlIn, labIn] = d.querySelectorAll("input[type=text]");
     urlIn.value = e.url; labIn.value = e.label;
-    urlIn.addEventListener("input", () => { e.url = urlIn.value.trim(); invalidateTx(); renderMakePreview(); refreshShare(); });
-    labIn.addEventListener("input", () => { e.label = labIn.value.trim(); invalidateTx(); renderMakePreview(); });
+    urlIn.addEventListener("input", () => { e.url = urlIn.value.trim(); revokeConsent(); renderMakePreview(); refreshShare(); });
+    labIn.addEventListener("input", () => { e.label = labIn.value.trim(); revokeConsent(); renderMakePreview(); });
     d.querySelector("select").addEventListener("change", ev => {
-      [e.x, e.y] = PRESETS[ev.target.value]; invalidateTx(); renderMakePreview(); });
+      [e.x, e.y] = PRESETS[ev.target.value]; revokeConsent(); renderMakePreview(); });
     d.querySelector("input[type=range]").addEventListener("input", ev => {
-      e.size = ev.target.value / 100; invalidateTx(); renderMakePreview(); });
+      e.size = ev.target.value / 100; revokeConsent(); renderMakePreview(); });
     const rm = d.querySelector("button");
-    if (rm) rm.addEventListener("click", () => { qrEntries.splice(i,1); invalidateTx(); renderQrList(); renderMakePreview(); });
+    if (rm) rm.addEventListener("click", () => { qrEntries.splice(i,1); revokeConsent(); renderQrList(); renderMakePreview(); });
     box.appendChild(d);
   });
 }
@@ -801,6 +815,7 @@ function renderMakePreview() {
     if (e.label) { const l = document.createElement("div"); l.className = "lab";
       l.textContent = e.label; d.appendChild(l); }
     d.addEventListener("pointerdown", ev => {
+      revokeConsent(); refreshShare();
       ev.preventDefault(); d.setPointerCapture(ev.pointerId);
       const rect = wrap.getBoundingClientRect(), sx = ev.clientX, sy = ev.clientY,
             ox = e.x, oy = e.y;
@@ -831,13 +846,19 @@ function refreshShare() {
   $("share").disabled = !(ready && liffReady);
 }
 async function setImage(img, url) {
-  invalidateTx(); const gen = generation;
-  curImg = img; curUrl = url || null; curBlob = null; message = null;
+  revokeConsent(); const gen = generation;
+  curImg = img; curUrl = url || null; curBlob = null; message = null; published = url || "";
   uploadService = "telegraph"; $("backupConsentWrap").style.display = "none";
   $("backupConsent").checked = false;
   $("wrap").innerHTML = ""; $("wrap").appendChild(img);
   setStatus("辨識中…");
-  const objects = await decodeAll(img);
+  let objects;
+  try { objects = await decodeAll(img); }
+  catch (e) {
+    if (gen === generation) { clearImageState();
+      setStatus("載入失敗，已停用分享。" + e.message); }
+    return;
+  }
   if (gen !== generation) return;  // 已換圖，丟棄過期辨識
   curObjects = objects;
   showHotspots(curObjects);
@@ -855,16 +876,19 @@ async function setImage(img, url) {
 }
 $("file").addEventListener("change", async () => {
   const f = $("file").files[0]; $("file").value = ""; if (!f) return;
+  clearImageState(); setStatus("正在讀取…");
   const img = new Image(); img.src = URL.createObjectURL(f);
-  try { await img.decode(); } catch (e) { setStatus("圖片讀取失敗：" + e.message); return; }
+  try { await img.decode(); }
+  catch (e) { clearImageState(); setStatus("載入失敗，已停用分享。圖片讀取失敗：" + e.message); return; }
   await setImage(img, null);
 });
-$("imageUrl").addEventListener("input", () => { invalidateTx(); });
+$("imageUrl").addEventListener("input", () => { clearImageState(); });
 $("load").addEventListener("click", async () => {
   const url = $("imageUrl").value.trim();
+  clearImageState(); setStatus("正在載入…");
   const img = new Image(); img.crossOrigin = "anonymous"; img.src = url;
   try { await img.decode(); }
-  catch (e) { setStatus("圖片載入失敗（網址/CORS）：" + e.message); return; }
+  catch (e) { clearImageState(); setStatus("載入失敗，已停用分享。圖片載入失敗（網址/CORS）：" + e.message); return; }
   await setImage(img, url); remember(url);
   if (autoShare && liffReady && curObjects.length) { autoShare = false; $("share").click(); }
 });
@@ -885,11 +909,11 @@ $("waitLive").addEventListener("click", async () => {
 $("addQr").addEventListener("click", () => {
   if (qrEntries.length >= 4) { setStatus("最多 4 個 QR。"); return; }
   qrEntries.push({ url: "", label: "", x: 0.04, y: 0.04, size: 0.28 });
-  renderQrList();
+  revokeConsent(); renderQrList(); refreshShare();
 });
 // 合成/重新編碼：去除 EXIF、壓到托管上限內；有輸入連結時把 QR 畫進圖
 async function renderFinalBlob() {
-  const entries = needsQr() ? qrEntries.filter(e => e.url) : [];
+  const entries = needsQr() ? qrEntries.filter(e => e.url).map(e => ({ ...e })) : [];
   for (const e of entries)
     if (!/^https?:\/\//.test(e.url)) throw Error("連結要以 https:// 開頭：" + e.url);
   let maxSide = 2048, quality = 0.92, blob = null, canvas = null;
@@ -902,6 +926,8 @@ async function renderFinalBlob() {
     for (const e of entries) {
       const plate = e.size * W, quiet = plate * 0.08, labelH = e.label ? plate * 0.2 : 0;
       const x = e.x * W, y = Math.min(e.y * H, H - plate - labelH);
+      e.box = [(x + quiet) / W, (y + quiet) / H,
+               (plate - 2 * quiet) / W, (plate - 2 * quiet) / H];
       c.fillStyle = "#fff"; c.fillRect(x, y, plate, plate + labelH);
       const q = qrMatrix(e.url), n = q.getModuleCount(), m = (plate - 2*quiet) / n;
       c.fillStyle = "#000";
@@ -937,15 +963,30 @@ async function uploadOne(blob, service, signal) {
              host: "tmpfiles（備援，約 60 分鐘失效）" };
   throw Error("備援上傳失敗。可改用進階區手動上傳到自己的 GitHub。");
 }
-// 逐碼唯一配對驗證：預期 entries 與實際辨識 objects 一一對應，多出/缺少即拒絕
-function verifyEntries(entries, objects) {
-  const used = new Set(), matched = [];
-  for (const e of entries) {
-    const i = objects.findIndex((o, j) => !used.has(j) && o.payload === e.url);
-    if (i < 0) return { matched, unexpected: objects.length - used.size };
-    used.add(i); matched.push(objects[i]);
+// 逐碼一對一核對：網址與位置（IoU>=0.5）都要對上，互換/錯位即拒絕（PR #11）
+function verifyPrinted(entries, found) {
+  const hits = entries.map(() => []);
+  let unexpected = false;
+  for (const f of found) {
+    const p = f.polygon;
+    if (!Array.isArray(p) || p.length !== 4 ||
+        !p.every(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite))) {
+      unexpected = true; continue;
+    }
+    const xs = p.map(v => v[0]), ys = p.map(v => v[1]);
+    const l = Math.min(...xs), r = Math.max(...xs);
+    const t = Math.min(...ys), b = Math.max(...ys);
+    const candidates = [];
+    entries.forEach(({ box: [x, y, w, h] }, i) => {
+      const area = Math.max(0, Math.min(r, x + w) - Math.max(l, x)) *
+                   Math.max(0, Math.min(b, y + h) - Math.max(t, y));
+      if (area / (w * h + (r - l) * (b - t) - area) >= 0.5) candidates.push(i);
+    });
+    if (candidates.length === 1) hits[candidates[0]].push(f.payload);
+    else unexpected = true;
   }
-  return { matched, unexpected: objects.length - used.size };
+  const matched = entries.filter((e, i) => hits[i].length === 1 && hits[i][0] === e.url);
+  return { matched, unexpected };
 }
 let tx = null;
 function makeTx() {
@@ -960,11 +1001,14 @@ function makeTx() {
       await prev.decode();
       const objects = await decodeAll(prev);
       const entries = fin.entries.length ? fin.entries
-        : curObjects.map(o => ({ url: o.payload }));
+        : curObjects.map(o => {
+            const [[l, t], [r], , [, b]] = o.detected || o.polygon;
+            return { url: o.payload, box: [l, t, r - l, b - t] };
+          });
       if (fin.entries.length) countEvent("make-dm");
       return { blob: fin.blob, width: fin.width, height: fin.height, entries, objects };
     },
-    verify: verifyEntries,
+    verify: verifyPrinted,
     build: ({ imageUrl, width, height, objects }) =>
       buildFlexMessage({ imageUrl, width, height, objects,
         shareUrl: "https://liff.line.me/" + LIFF_ID + "?v=" + PAGE_VERSION +
@@ -972,7 +1016,7 @@ function makeTx() {
     upload: async (blob, signal) => {
       setStatus("上傳到公開網址中（" + uploadService + "）…已送出的上傳無法取回。");
       const up = await uploadOne(blob, uploadService, signal);
-      curUrl = up.url; countEvent("auto-upload-ok");
+      published = up.url; countEvent("auto-upload-ok");
       setStatus("已上傳（" + up.host + "），開啟分享選單…");
       return up;
     },
@@ -1020,10 +1064,10 @@ $("share").addEventListener("click", async () => {
   } catch (e) {
     countEvent("auto-upload-fail");
     if (uploadService === "telegraph") {
-      uploadService = "tmpfiles"; invalidateTx();
+      uploadService = "tmpfiles"; revokeConsent();
       $("backupConsentWrap").style.display = "block";
       setStatus("Telegraph 上傳失敗（" + e.message + "）。不會自動改投備援站：" +
-        "請勾選黃色框內的備援同意後，再按一次分享（會重新上傳）。");
+        "換站須重新同意：請勾選黃色框內兩個同意後，再按一次分享（會重新上傳）。");
     } else setStatus("分享失敗：" + e.message);
   } finally { refreshShare(); }
 });
